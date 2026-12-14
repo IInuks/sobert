@@ -2,7 +2,10 @@
 #include "editor.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QLabel>
+#include <QSettings>
 #include <QDialog>
 #include <QDir>
 #include <QScrollBar>
@@ -32,6 +35,8 @@ static QString keysHtml() {
     h += table("Überall", {
         {"F1", "Diese Hilfe"},
         {"Strg+K", "Sonderzeichen-Menü (auch per Maus: Menü „Zeichen“)"},
+        {"Strg+B", "Bruch einsetzen – Cursor steht im Zähler"},
+        {"Strg+,", "Einstellungen"},
         {"F2", "Mathe-Ansicht ↔ Rohtext"},
         {"Strg+S", "Speichern"},
         {"Strg++ / Strg+-", "Schrift größer / kleiner"},
@@ -79,7 +84,9 @@ static QString keysHtml() {
         {"o", "zum anderen Ende springen"},
     });
     h += table("Einfügemodus", {
-        {"Tab", "grauen Vorschlag annehmen (sonst 4 Leerzeichen)"},
+        {"Tab", "grauen Vorschlag annehmen · nach 3/ einen Bruch machen · in Bruch/Wurzel/Hochzahl: dahinter springen"},
+        {"↑  ↓", "im Bruch: zwischen Zähler und Nenner wechseln (sonst Zeile hoch/runter)"},
+        {"←  →", "über versteckte Klammern hinweg bewegen"},
         {"Esc", "Vorschlag ignorieren und Normalmodus"},
         {"Enter", "neue Zeile / Umformung / Abschreiben"},
         {"Strg+W", "Wort davor löschen"},
@@ -101,6 +108,8 @@ static QString commandsHtml() {
         {":vars", "alle definierten Variablen zeigen"},
         {":zeichen", "Sonderzeichen-Menü"},
         {":roh", "Mathe-Ansicht ↔ Rohtext (wie F2)"},
+        {":bruch", "Bruch einsetzen (wie Strg+B)"},
+        {":einstellungen  :set", "Einstellungen (wie Strg+,)"},
         {":hilfe", "diese Hilfe"},
         {"↑ ↓", "frühere Befehle"},
     });
@@ -126,15 +135,26 @@ Die Umformung kann auch allein in der Zeile unter der Gleichung stehen: <code>| 
 <p>Erlaubt: <code>| +x</code> <code>| -3</code> <code>| ·2</code> <code>| :4</code> <code>| /(a+b)</code>
 <code>| ^2</code> <code>| ²</code> <code>| √</code> <code>| ∛</code> <code>| √[n]</code></p>
 
-<h3>Abschreiben</h3>
-<p><code>7+b=c =</code> und <b>Enter</b> → die Gleichung wird in der nächsten Zeile vorgeschlagen.</p>
+<h3>Zusammenfassen mit = Enter</h3>
+<p>Gleichung: <code>1+4+6=11 =</code> und <b>Enter</b> → nächste Zeile schlägt <code>11=11</code> vor.
+Mit Variablen genauso: <code>2a+3a+b=7 =</code> → <code>5a+b=7</code>.</p>
+<p>Rechnung ohne Gleichung: <code>3·4+2a+a =</code> und <b>Enter</b> → die nächste Zeile beginnt mit
+<code>= </code> und schlägt <code>12+3a</code> vor. Ist nichts zusammenzufassen, aber die Variablen sind
+definiert, wird der Wert vorgeschlagen. <b>Tab</b> übernimmt immer.</p>
+
+<h3>Brüche</h3>
+<p><b>Strg+B</b> setzt einen leeren Bruch ein. Du schreibst den Zähler, mit <b>↓</b> geht es in den Nenner,
+mit <b>↑</b> zurück, <b>Tab</b> springt hinter den Bruch.</p>
+<p>Tippst du <code>3/</code>, erscheint „Tab ⇒ Bruch“: Tab macht daraus einen echten Bruch mit 3 oben.
+Ohne Tab bleibt <code>/</code> ein normaler Schrägstrich. Abschalten geht in den Einstellungen (Strg+,).</p>
+<p>In der Datei steht ein Bruch als <code>(3)/(4)</code>.</p>
 
 <h3>Schreibweise</h3>
-<p>Alle Zeilen außer der mit dem Cursor werden schön gesetzt:<br>
-<code>3/4</code> und <code>(a+b)/(c-d)</code> → echte Brüche (Klammern fallen weg)<br>
+<p>Alle Zeilen werden schön gesetzt, auch die, in der du schreibst:<br>
+<code>(3)/(4)</code> und <code>(a+b)/(c-d)</code> → echte Brüche (Klammern fallen weg)<br>
 <code>√(x+1)</code>, <code>∛8</code>, <code>√[n](x)</code> → Wurzelzeichen mit Index<br>
 <code>x^2</code>, <code>(a+b)^(n-1)</code> → Hochzahlen<br>
-F2 schaltet zwischen Mathe-Ansicht und Rohtext.</p>
+F2 schaltet zwischen Mathe-Ansicht und Rohtext. In Auswahl (v/V) ist die Zeile immer Rohtext.</p>
 )";
 }
 
@@ -183,6 +203,83 @@ private:
     QTabWidget *tabs;
 };
 
+// ---------- Einstellungen ----------
+
+class SettingsDialog : public QDialog {
+public:
+    SettingsDialog(QWidget *parent, Editor *ed) : QDialog(parent), ed(ed) {
+        setWindowTitle("Einstellungen");
+        setStyleSheet("QDialog{background:#1e1f24;} QCheckBox{color:#d7dae0;padding:6px;}"
+                      "QCheckBox:focus{background:#2a2d34;border-radius:4px;} QLabel{color:#7f8794;}");
+        auto *lay = new QVBoxLayout(this);
+        Editor::Settings c = ed->settings();
+        add(lay, "Bruch-Vorschlag beim Tippen von /   (Tab macht den Bruch)", &Editor::Settings::autoFrac, c);
+        add(lay, "Jedes a/b sofort als Bruch zeigen   (ohne Tab)", &Editor::Settings::allSlashFrac, c);
+        add(lay, "Zeile mit dem Cursor auch als Mathe zeigen", &Editor::Settings::liveCursor, c);
+        add(lay, "Rechenergebnisse vorschlagen   (1+1= → 2)", &Editor::Settings::suggestions, c);
+        add(lay, "= Enter fasst zusammen   (1+4+6=11 → 11=11)", &Editor::Settings::simplify, c);
+        add(lay, "Relative Zeilennummern   (für 5j, 3dd …)", &Editor::Settings::relNumbers, c);
+        lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
+        boxes.front()->setFocus();
+    }
+
+protected:
+    void keyPressEvent(QKeyEvent *e) override {
+        int i = focusIndex();
+        switch (e->key()) {
+        case Qt::Key_J: case Qt::Key_Down: boxes[(i + 1) % boxes.size()]->setFocus(); return;
+        case Qt::Key_K: case Qt::Key_Up: boxes[(i + boxes.size() - 1) % boxes.size()]->setFocus(); return;
+        case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Q: accept(); return;
+        default: QDialog::keyPressEvent(e);
+        }
+    }
+
+private:
+    Editor *ed;
+    std::vector<QCheckBox *> boxes;
+
+    int focusIndex() const {
+        for (size_t k = 0; k < boxes.size(); ++k)
+            if (boxes[k]->hasFocus()) return int(k);
+        return 0;
+    }
+
+    void add(QVBoxLayout *lay, const QString &text, bool Editor::Settings::*field, const Editor::Settings &c) {
+        auto *b = new QCheckBox(text, this);
+        b->setChecked(c.*field);
+        connect(b, &QCheckBox::toggled, this, [this, field](bool on) {
+            Editor::Settings s = ed->settings();
+            s.*field = on;
+            ed->setSettings(s);
+            save(s);
+        });
+        lay->addWidget(b);
+        boxes.push_back(b);
+    }
+
+public:
+    static void save(const Editor::Settings &s) {
+        QSettings q;
+        q.setValue("autoFrac", s.autoFrac);
+        q.setValue("allSlashFrac", s.allSlashFrac);
+        q.setValue("liveCursor", s.liveCursor);
+        q.setValue("suggestions", s.suggestions);
+        q.setValue("simplify", s.simplify);
+        q.setValue("relNumbers", s.relNumbers);
+    }
+    static Editor::Settings load() {
+        QSettings q;
+        Editor::Settings s;
+        s.autoFrac = q.value("autoFrac", s.autoFrac).toBool();
+        s.allSlashFrac = q.value("allSlashFrac", s.allSlashFrac).toBool();
+        s.liveCursor = q.value("liveCursor", s.liveCursor).toBool();
+        s.suggestions = q.value("suggestions", s.suggestions).toBool();
+        s.simplify = q.value("simplify", s.simplify).toBool();
+        s.relNumbers = q.value("relNumbers", s.relNumbers).toBool();
+        return s;
+    }
+};
+
 // ---------- Hauptfenster ----------
 
 class MainWindow : public QMainWindow {
@@ -205,6 +302,7 @@ public:
 
         auto *chars = menuBar()->addMenu("&Zeichen");
         chars->addAction("Sonderzeichen…", QKeySequence("Ctrl+K"), this, [this] { charMenu(); });
+        chars->addAction("Bruch einsetzen", QKeySequence("Ctrl+B"), this, [this] { ed->insertFraction(); });
         chars->addSeparator();
         // Schnellzugriff per Maus
         for (const char *g : {"Wurzeln & Brüche", "Rechenzeichen", "Griechisch", "Mengen", "Logik & Pfeile"}) {
@@ -222,6 +320,8 @@ public:
         view->addAction("Größer", QKeySequence("Ctrl++"), this, [this] { ed->zoom(1); });
         view->addAction("Größer", QKeySequence("Ctrl+="), this, [this] { ed->zoom(1); });
         view->addAction("Kleiner", QKeySequence("Ctrl+-"), this, [this] { ed->zoom(-1); });
+        view->addSeparator();
+        view->addAction("Einstellungen…", QKeySequence("Ctrl+,"), this, [this] { settings(); });
 
         auto *help = menuBar()->addMenu("&Hilfe");
         help->addAction("Hilfe && Tastenkürzel", QKeySequence(Qt::Key_F1), this, [this] { showHelp(); });
@@ -232,6 +332,8 @@ public:
         ed->onQuit = [this](bool force) { forceQuit = force; close(); };
         ed->onHelp = [this] { showHelp(); };
         ed->onCharMenu = [this] { charMenu(); };
+        ed->onSettings = [this] { settings(); };
+        ed->setSettings(SettingsDialog::load());
         connect(ed, &Editor::modifiedChanged, this, [this] { updateTitle(); });
         updateTitle();
         ed->setFocus();
@@ -336,6 +438,12 @@ private:
         ed->setFocus();
     }
 
+    void settings() {
+        SettingsDialog d(this, ed);
+        d.exec();
+        ed->setFocus();
+    }
+
     void showHelp() {
         HelpDialog h(this);
         h.exec();
@@ -346,6 +454,7 @@ private:
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("notepad");
+    app.setOrganizationName("notepad");
     app.setDesktopFileName("notepad");
     MainWindow w;
     if (argc > 1) w.open(QString::fromLocal8Bit(argv[1]), true);

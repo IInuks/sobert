@@ -66,6 +66,7 @@ using Defs = std::map<QChar, Value>;
 struct Style {
     bool spaced = false;    // "a + b = 7" statt "a+b=7"
     bool comma = false;     // Dezimalkomma statt Punkt
+    bool fracParens = false; // Brüche als (a)/(b) ausgeben -> werden als echter Bruch gesetzt
 };
 
 NodeP parse(const QString &expr, QString *error = nullptr);
@@ -83,6 +84,9 @@ std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Sty
 
 // Zeile "a = 10" (oder "b = 2a + 1" mit bekanntem a) -> Definition
 std::optional<std::pair<QChar, Value>> definition(const QString &line, const Defs &defs);
+
+// Zusammenfassen ohne Einsetzen: "1+4+6=11" -> "11=11", "2a+3a+b" -> "5a+b"
+std::optional<QString> simplify(const QString &text);
 
 // Gleichung umformen: equation = "a+b=7", op = "-b" -> "a=7-b"
 std::optional<QString> transform(const QString &equation, const QString &op,

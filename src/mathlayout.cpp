@@ -2,7 +2,6 @@
 
 #include <QFontMetricsF>
 #include <QPainterPath>
-#include <vector>
 
 namespace layout {
 
@@ -15,98 +14,96 @@ const QChar SQRT(0x221A), CBRT(0x221B), QDRT(0x221C);
 struct LNode;
 using LP = std::shared_ptr<LNode>;
 struct LNode {
-    enum Kind { Text, Space, Op, Group, Frac, Root, Sup } kind = Text;
+    enum Kind { Text, Space, Op, Group, Frac, Root, Sup, Placeholder } kind = Text;
     enum Tok { None, Num, Word, Symbol } tok = None;
-    QString text;                 // Text/Space/Op; Group: Klammerzeichen
-    QChar close;                  // Group: schließende Klammer (oder 0 wenn offen)
+    QString text;                 // Text/Space/Op; Group: öffnende Klammer
+    QChar close;                  // Group: schließende Klammer, falls vorhanden
+    bool hidden = false;          // Group: Klammern nicht zeichnen
     std::vector<LP> kids;         // Group-Inhalt
     LP a, b;                      // Frac: Zähler/Nenner; Root: Index/Radikand; Sup: Basis/Exponent
+    int s0 = -1, s1 = -1;         // Bereich im Text [s0, s1)
 };
 
-LP node(LNode::Kind k, const QString &t = {}) {
+LP node(LNode::Kind k, int s0, int s1, const QString &t = {}) {
     auto n = std::make_shared<LNode>();
     n->kind = k;
     n->text = t;
+    n->s0 = s0;
+    n->s1 = s1;
     return n;
-}
-
-LP group(std::vector<LP> kids) {
-    LP g = node(LNode::Group);
-    g->kids = std::move(kids);
-    return g;
 }
 
 bool isRootChar(QChar c) { return c == SQRT || c == CBRT || c == QDRT; }
 
 struct Builder {
     QString s;
+    Options opt;
     int i = 0;
 
     LP atomToken() {
         QChar c = s[i];
+        int st = i;
         if (c.isDigit()) {
             int j = i;
             while (j < s.size() && (s[j].isDigit() ||
                    ((s[j] == '.' || s[j] == ',') && j + 1 < s.size() && s[j + 1].isDigit() && j > i)))
                 ++j;
-            LP n = node(LNode::Text, s.mid(i, j - i));
-            n->tok = LNode::Num;
             i = j;
+            LP n = node(LNode::Text, st, i, s.mid(st, i - st));
+            n->tok = LNode::Num;
             return n;
         }
         if (c.isLetter()) {
             int j = i;
             while (j < s.size() && s[j].isLetter()) ++j;
-            LP n = node(LNode::Text, s.mid(i, j - i));
-            n->tok = LNode::Word;
             i = j;
+            LP n = node(LNode::Text, st, i, s.mid(st, i - st));
+            n->tok = LNode::Word;
             return n;
         }
         return nullptr;
     }
 
-    // ein Element lesen (ohne Nachbearbeitung)
+    // Gruppe ab s[i] == open lesen
+    LP readGroup(QChar open, QChar close) {
+        int st = i;
+        ++i;
+        bool closed = false;
+        auto kids = seq(close, &closed);
+        LP g = node(LNode::Group, st, i);
+        g->kids = std::move(kids);
+        g->text = open;
+        if (closed) g->close = close;
+        return g;
+    }
+
     LP item() {
         QChar c = s[i];
-        if (c == '(' || c == '[') {
-            QChar close = c == '(' ? ')' : ']';
-            ++i;
-            LP g = group(seq(close));
-            g->text = c;
-            if (i > 0 && s[i - 1] == close) g->close = close;
-            return g;
-        }
+        int st = i;
+        if (c == '(') return readGroup('(', ')');
+        if (c == '[') return readGroup('[', ']');
         if (isRootChar(c)) {
             ++i;
-            LP r = node(LNode::Root);
-            if (c == CBRT) r->a = node(LNode::Text, "3");
-            if (c == QDRT) r->a = node(LNode::Text, "4");
+            LP r = node(LNode::Root, st, i);
+            if (c == CBRT) r->a = node(LNode::Text, -1, -1, "3");
+            if (c == QDRT) r->a = node(LNode::Text, -1, -1, "4");
             if (c == SQRT && i < s.size() && s[i] == '[') {
-                ++i;
-                r->a = group(seq(']'));
+                r->a = readGroup('[', ']');
+                r->a->hidden = true;
             }
             if (i < s.size() && !s[i].isSpace()) {
-                LP rad = nullptr;
-                if (s[i] == '(') {
-                    ++i;
-                    rad = group(seq(')'));
-                } else if (isRootChar(s[i])) {
-                    rad = item();
-                } else {
-                    rad = atomToken();
-                }
-                r->b = rad;
+                if (s[i] == '(') r->b = readGroup('(', ')');
+                else if (isRootChar(s[i])) r->b = item();
+                else r->b = atomToken();
             }
-            if (!r->b) r->b = node(LNode::Text, "");
+            if (!r->b) r->b = node(LNode::Placeholder, i, i);
+            r->s1 = i;
             return r;
         }
         if (LP a = atomToken()) return a;
         if (c.isSpace()) {
-            int j = i;
-            while (j < s.size() && s[j].isSpace()) ++j;
-            LP n = node(LNode::Space, s.mid(i, j - i));
-            i = j;
-            return n;
+            while (i < s.size() && s[i].isSpace()) ++i;
+            return node(LNode::Space, st, i, s.mid(st, i - st));
         }
         // Bindestrich zwischen Wörtern (Mathe-Notizen) bleibt Bindestrich
         if (c == '-') {
@@ -117,21 +114,24 @@ struct Builder {
             };
             if (run(i - 1, -1) >= 3 && run(i + 1, 1) >= 3) {
                 ++i;
-                return node(LNode::Text, "-");
+                return node(LNode::Text, st, i, "-");
             }
         }
         ++i;
-        if (c == '^' || c == '/') return node(LNode::Op, c);
-        if (QString("+-=*·×:<>≤≥≈≠±|−").contains(c)) return node(LNode::Op, c);
-        LP n = node(LNode::Text, c);
+        if (QString("^/+-=*·×:<>≤≥≈≠±|−").contains(c)) return node(LNode::Op, st, i, c);
+        LP n = node(LNode::Text, st, i, c);
         if (c.isLetter() || c.isSymbol()) n->tok = LNode::Symbol;
         return n;
     }
 
-    std::vector<LP> seq(QChar close) {
+    std::vector<LP> seq(QChar close, bool *closed = nullptr) {
         std::vector<LP> out;
         while (i < s.size()) {
-            if (!close.isNull() && s[i] == close) { ++i; break; }
+            if (!close.isNull() && s[i] == close) {
+                ++i;
+                if (closed) *closed = true;
+                break;
+            }
             out.push_back(item());
         }
         post(out);
@@ -147,24 +147,28 @@ struct Builder {
         }
     }
 
-    static bool fracOperand(const LP &n) {
+    static bool isParenGroup(const LP &n) {
+        return n->kind == LNode::Group && n->text == "(" && !n->close.isNull();
+    }
+
+    bool fracOperand(const LP &n) const {
+        if (!opt.allSlashFrac) return isParenGroup(n);
         if (!isAtom(n)) return false;
         if (n->kind == LNode::Text && n->tok == LNode::Word && n->text.size() > 2) return false;
         return true;
     }
 
-    // Klammern um Zähler/Nenner/Exponent/Radikand weglassen
+    // Klammern um Zähler/Nenner/Exponent/Radikand unsichtbar machen
     static LP strip(const LP &n) {
-        if (n->kind == LNode::Group && n->text == "(" && !n->close.isNull()) {
-            LP g = group(n->kids);
-            g->text.clear(); // unsichtbare Klammern
+        if (isParenGroup(n)) {
+            auto g = std::make_shared<LNode>(*n);
+            g->hidden = true;
             return g;
         }
         return n;
     }
 
-    static void post(std::vector<LP> &v) {
-        // Radikand ohne Klammern
+    void post(std::vector<LP> &v) const {
         for (auto &n : v)
             if (n->kind == LNode::Root && n->b) n->b = strip(n->b);
 
@@ -177,12 +181,15 @@ struct Builder {
                 exp = strip(v[k + 1]);
             } else if (v[k + 1]->kind == LNode::Op && (v[k + 1]->text == "-" || v[k + 1]->text == "−") &&
                        k + 2 < v.size() && isAtom(v[k + 2])) {
-                exp = group({node(LNode::Text, QString(QChar(0x2212))), strip(v[k + 2])});
+                LP minus = node(LNode::Text, v[k + 1]->s0, v[k + 1]->s1, QString(QChar(0x2212)));
+                exp = node(LNode::Group, v[k + 1]->s0, v[k + 2]->s1);
+                exp->hidden = true;
+                exp->kids = {minus, strip(v[k + 2])};
                 used = 2;
             } else {
                 continue;
             }
-            LP sup = node(LNode::Sup);
+            LP sup = node(LNode::Sup, v[k - 1]->s0, v[k + used]->s1);
             sup->a = v[k - 1];
             sup->b = exp;
             v[k - 1] = sup;
@@ -190,7 +197,7 @@ struct Builder {
             --k;
         }
 
-        // Brüche: a/b, (a+b)/(c-d), 3/4 — Leerzeichen um / werden geschluckt
+        // Brüche: (a)/(b) – mit Option auch a/b. Leerzeichen um / werden geschluckt.
         for (size_t k = 0; k < v.size(); ++k) {
             if (v[k]->kind != LNode::Op || v[k]->text != "/") continue;
             long l = long(k) - 1;
@@ -198,7 +205,7 @@ struct Builder {
             size_t r = k + 1;
             while (r < v.size() && v[r]->kind == LNode::Space) ++r;
             if (l < 0 || r >= v.size() || !fracOperand(v[l]) || !fracOperand(v[r])) continue;
-            LP f = node(LNode::Frac);
+            LP f = node(LNode::Frac, v[l]->s0, v[r]->s1);
             f->a = strip(v[l]);
             f->b = strip(v[r]);
             v[l] = f;
@@ -213,9 +220,17 @@ struct Builder {
 struct TextBox : Box {
     QString t;
     QFont f;
+    int src = -1;
     void draw(QPainter &p, double x, double base) const override {
         p.setFont(f);
         p.drawText(QPointF(x, base), t);
+    }
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        if (src < 0) return;
+        QFontMetricsF fm(f);
+        for (int k = 0; k <= t.size(); ++k)
+            out.push_back({src + k, x + fm.horizontalAdvance(t.left(k)), base - fm.ascent(), base + fm.descent(),
+                           k < t.size() ? fm.horizontalAdvance(t[k]) : 0.0, 2});
     }
 };
 
@@ -223,6 +238,7 @@ struct PadBox : Box {
     BoxP inner;
     double left = 0;
     void draw(QPainter &p, double x, double base) const override { inner->draw(p, x + left, base); }
+    void stops(double x, double base, std::vector<Stop> &out) const override { inner->stops(x + left, base, out); }
 };
 
 struct RowBox : Box {
@@ -236,29 +252,66 @@ struct RowBox : Box {
     void draw(QPainter &p, double x, double base) const override {
         for (auto &k : kids) { k->draw(p, x, base); x += k->w; }
     }
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        for (auto &k : kids) { k->stops(x, base, out); x += k->w; }
+    }
+};
+
+// Leerer Platz in Bruch/Wurzel: gestricheltes Kästchen
+struct PlaceholderBox : Box {
+    int pos = -1;
+    void draw(QPainter &p, double x, double base) const override {
+        p.save();
+        QPen pen = p.pen();
+        QColor c = pen.color();
+        c.setAlphaF(0.45);
+        pen.setColor(c);
+        pen.setStyle(Qt::DashLine);
+        pen.setWidthF(1);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(QRectF(x + w * 0.12, base - asc * 0.85, w * 0.76, (asc * 0.85 + desc * 0.6)));
+        p.restore();
+    }
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        if (pos >= 0) out.push_back({pos, x + w * 0.22, base - asc, base + desc, 0, 3});
+    }
 };
 
 // Klammer, die mit dem Inhalt mitwächst
 struct ParenBox : Box {
     QString t;
     QFont f;
+    int src = -1;
     double natAsc = 0, natDesc = 0;
     void draw(QPainter &p, double x, double base) const override {
         p.save();
         p.setFont(f);
-        double natH = natAsc + natDesc, h = asc + desc;
-        double sy = std::max(1.0, h / natH);
-        // so skalieren, dass die Klammer von base-asc bis base+desc reicht
+        double sy = std::max(1.0, (asc + desc) / (natAsc + natDesc));
         p.translate(x, base - asc);
         p.scale(1.0, sy);
         p.drawText(QPointF(0, natAsc), t);
         p.restore();
     }
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        if (src < 0) return;
+        out.push_back({src, x, base - asc, base + desc, w, 2});
+        out.push_back({src + 1, x + w, base - asc, base + desc, 0, 2});
+    }
 };
+
+// Rand einer Struktur als Cursor-Stelle
+void edgeStops(const Box &b, int s0, int s1, double x, double base, std::vector<Stop> &out) {
+    if (s0 >= 0) out.push_back({s0, x, base - b.asc, base + b.desc, 0, 1});
+    if (s1 >= 0) out.push_back({s1, x + b.w, base - b.asc, base + b.desc, 0, 1});
+}
 
 struct FracBox : Box {
     BoxP num, den;
     double axis = 0, gap = 0, pad = 0, line = 1;
+    int s0 = -1, s1 = -1;
+    double numX() const { return (w - num->w) / 2; }
+    double denX() const { return (w - den->w) / 2; }
     void draw(QPainter &p, double x, double base) const override {
         double y = base - axis;
         p.save();
@@ -267,31 +320,49 @@ struct FracBox : Box {
         p.setPen(pen);
         p.drawLine(QPointF(x + pad * 0.5, y), QPointF(x + w - pad * 0.5, y));
         p.restore();
-        num->draw(p, x + (w - num->w) / 2, y - gap - num->desc);
-        den->draw(p, x + (w - den->w) / 2, y + gap + den->asc + line);
+        num->draw(p, x + numX(), y - gap - num->desc);
+        den->draw(p, x + denX(), y + gap + den->asc + line);
+    }
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        double y = base - axis;
+        edgeStops(*this, s0, s1, x, base, out);
+        num->stops(x + numX(), y - gap - num->desc, out);
+        den->stops(x + denX(), y + gap + den->asc + line, out);
     }
 };
 
 struct SupBox : Box {
     BoxP base, exp;
     double raise = 0;
+    int s0 = -1, s1 = -1;
     void draw(QPainter &p, double x, double b) const override {
         base->draw(p, x, b);
         exp->draw(p, x + base->w, b - raise);
+    }
+    void stops(double x, double b, std::vector<Stop> &out) const override {
+        edgeStops(*this, -1, s1, x, b, out);
+        base->stops(x, b, out);
+        exp->stops(x + base->w, b - raise, out);
     }
 };
 
 struct RootBox : Box {
     BoxP index, rad;
     double em = 10, gap = 0, line = 1, idxOff = 0;
+    int s0 = -1, s1 = -1;
+    double yA(double base) const {
+        double top = base - rad->asc - gap, bottom = base + rad->desc;
+        return bottom - (bottom - top) * 0.42;
+    }
+    double radX(double x) const { return x + idxOff + em * 0.63; }
     void draw(QPainter &p, double x, double base) const override {
         double top = base - rad->asc - gap;
         double bottom = base + rad->desc;
         double x0 = x + idxOff;
-        double yA = bottom - (bottom - top) * 0.42;
+        double ya = yA(base);
         QPainterPath path;
-        path.moveTo(x0, yA + em * 0.04);
-        path.lineTo(x0 + em * 0.12, yA - em * 0.04);
+        path.moveTo(x0, ya + em * 0.04);
+        path.lineTo(x0 + em * 0.12, ya - em * 0.04);
         path.lineTo(x0 + em * 0.30, bottom);
         path.lineTo(x0 + em * 0.55, top);
         path.lineTo(x + w - em * 0.05, top);
@@ -304,8 +375,13 @@ struct RootBox : Box {
         p.setBrush(Qt::NoBrush);
         p.drawPath(path);
         p.restore();
-        if (index) index->draw(p, x0 + em * 0.26 - index->w, yA - em * 0.10);
-        rad->draw(p, x0 + em * 0.55 + em * 0.08, base);
+        if (index) index->draw(p, x0 + em * 0.26 - index->w, ya - em * 0.10);
+        rad->draw(p, radX(x), base);
+    }
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        edgeStops(*this, s0, s1, x, base, out);
+        if (index) index->stops(x + idxOff + em * 0.26 - index->w, yA(base) - em * 0.10, out);
+        rad->stops(radX(x), base, out);
     }
 };
 
@@ -318,15 +394,19 @@ struct Layouter {
         return f;
     }
 
-    BoxP text(const QString &t, double scale, double padL = 0, double padR = 0) const {
+    std::shared_ptr<TextBox> textBox(const QString &t, double scale, int src) const {
         auto b = std::make_shared<TextBox>();
         b->f = sized(scale);
         QFontMetricsF fm(b->f);
         b->t = t;
+        b->src = src;
         b->w = fm.horizontalAdvance(t);
         b->asc = fm.ascent();
         b->desc = fm.descent();
-        if (padL <= 0 && padR <= 0) return b;
+        return b;
+    }
+
+    BoxP padded(const BoxP &b, double padL, double padR) const {
         auto pb = std::make_shared<PadBox>();
         pb->inner = b;
         pb->left = padL;
@@ -336,7 +416,7 @@ struct Layouter {
         return pb;
     }
 
-    BoxP row(const std::vector<LP> &kids, double scale) const {
+    std::shared_ptr<RowBox> row(const std::vector<LP> &kids, double scale) const {
         auto r = std::make_shared<RowBox>();
         QFontMetricsF fm(sized(scale));
         r->asc = fm.ascent();
@@ -345,16 +425,27 @@ struct Layouter {
         return r;
     }
 
-    BoxP paren(const QString &t, double scale, double asc, double desc) const {
+    BoxP paren(const QString &t, double scale, double asc, double desc, int src) const {
         auto b = std::make_shared<ParenBox>();
         b->f = sized(scale);
         QFontMetricsF fm(b->f);
         b->t = t;
+        b->src = src;
         b->w = fm.horizontalAdvance(t);
         b->natAsc = fm.ascent();
         b->natDesc = fm.descent();
         b->asc = std::max(asc, b->natAsc);
         b->desc = std::max(desc, b->natDesc);
+        return b;
+    }
+
+    BoxP placeholder(int pos, double scale) const {
+        auto b = std::make_shared<PlaceholderBox>();
+        QFontMetricsF fm(sized(scale));
+        b->pos = pos;
+        b->w = fm.horizontalAdvance('0') * 1.1;
+        b->asc = fm.ascent() * 0.8;
+        b->desc = fm.descent();
         return b;
     }
 
@@ -364,21 +455,27 @@ struct Layouter {
         switch (n->kind) {
         case LNode::Text:
         case LNode::Space:
-            return text(n->text, scale);
+            return textBox(n->text, scale, n->s0);
+        case LNode::Placeholder:
+            return placeholder(n->s0, scale);
         case LNode::Op: {
             QString t = n->text;
             if (t == "-") t = QChar(0x2212);
             if (t == "*") t = QChar(0x00B7);
             double pad = (t == "^" || t == "/") ? 0 : em * 0.12;
-            return text(t, scale, pad, pad);
+            auto tb = textBox(t, scale, n->s0);
+            return pad > 0 ? padded(tb, pad, pad) : BoxP(tb);
         }
         case LNode::Group: {
-            BoxP inner = row(n->kids, scale);
-            if (n->text.isEmpty()) return inner;
+            if (n->hidden) {
+                if (n->kids.empty()) return placeholder(n->text.isEmpty() ? n->s0 : n->s0 + 1, scale);
+                return row(n->kids, scale);
+            }
+            auto inner = row(n->kids, scale);
             auto r = std::make_shared<RowBox>();
-            r->add(paren(n->text, scale, inner->asc, inner->desc));
+            r->add(paren(n->text, scale, inner->asc, inner->desc, n->s0));
             r->add(inner);
-            if (!n->close.isNull()) r->add(paren(n->close, scale, inner->asc, inner->desc));
+            if (!n->close.isNull()) r->add(paren(n->close, scale, inner->asc, inner->desc, n->s1 - 1));
             return r;
         }
         case LNode::Frac: {
@@ -386,6 +483,8 @@ struct Layouter {
             auto f = std::make_shared<FracBox>();
             f->num = build(n->a, s2);
             f->den = build(n->b, s2);
+            f->s0 = n->s0;
+            f->s1 = n->s1;
             f->axis = fm.strikeOutPos();
             f->gap = em * 0.10;
             f->pad = em * 0.30;
@@ -399,6 +498,8 @@ struct Layouter {
             auto s = std::make_shared<SupBox>();
             s->base = build(n->a, scale);
             s->exp = build(n->b, scale * 0.68);
+            s->s0 = n->s0;
+            s->s1 = n->s1;
             s->raise = std::max(fm.ascent() * 0.42, s->base->asc - s->exp->asc * 0.6);
             s->w = s->base->w + s->exp->w + em * 0.04;
             s->asc = std::max(s->base->asc, s->raise + s->exp->asc);
@@ -410,11 +511,13 @@ struct Layouter {
             r->rad = build(n->b, scale);
             if (r->rad->w < em * 0.3) r->rad->w = em * 0.3;
             if (n->a) r->index = build(n->a, scale * 0.55);
+            r->s0 = n->s0;
+            r->s1 = n->s1;
             r->em = em;
             r->gap = em * 0.10;
             r->line = std::max(1.0, em * 0.055);
             r->idxOff = r->index ? std::max(0.0, r->index->w - em * 0.24) : 0;
-            r->w = r->idxOff + em * 0.55 + em * 0.08 + r->rad->w + em * 0.10;
+            r->w = r->idxOff + em * 0.63 + r->rad->w + em * 0.10;
             r->asc = r->rad->asc + r->gap + r->line;
             if (r->index) {
                 double bottom = r->rad->desc, top = -(r->rad->asc + r->gap);
@@ -425,9 +528,55 @@ struct Layouter {
             return r;
         }
         }
-        return text(n->text, scale);
+        return textBox(n->text, scale, n->s0);
     }
 };
+
+std::vector<LP> buildTree(const QString &line, const Options &opt) {
+    Builder b;
+    b.s = line;
+    b.opt = opt;
+    return b.seq(QChar());
+}
+
+// Inhaltsbereich eines Zählers/Nenners ohne unsichtbare Klammern, Ende inklusive
+std::pair<int, int> content(const LP &n) {
+    if (n->kind == LNode::Group && n->hidden && !n->text.isEmpty()) return {n->s0 + 1, n->s1 - 1};
+    return {n->s0, n->s1};
+}
+
+void children(const LP &n, std::vector<LP> &out) {
+    if (n->kind == LNode::Group) out.insert(out.end(), n->kids.begin(), n->kids.end());
+    if (n->a) out.push_back(n->a);
+    if (n->b) out.push_back(n->b);
+}
+
+std::optional<int> jumpIn(const std::vector<LP> &v, int pos, bool down) {
+    for (auto &n : v) {
+        if (n->s0 < 0 || pos < n->s0 || pos > n->s1) continue;
+        std::vector<LP> kids;
+        children(n, kids);
+        if (auto r = jumpIn(kids, pos, down)) return r;
+        if (n->kind == LNode::Frac) {
+            auto [n0, n1] = content(n->a);
+            auto [d0, d1] = content(n->b);
+            if (down && pos >= n0 && pos <= n1) return d1;
+            if (!down && pos >= d0 && pos <= d1) return n1;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<int> endIn(const std::vector<LP> &v, int pos) {
+    for (auto &n : v) {
+        if (n->s0 < 0 || pos <= n->s0 || pos >= n->s1) continue;
+        std::vector<LP> kids;
+        children(n, kids);
+        if (auto r = endIn(kids, pos)) return r;
+        if (n->kind == LNode::Frac || n->kind == LNode::Root || n->kind == LNode::Sup) return n->s1;
+    }
+    return std::nullopt;
+}
 
 } // namespace
 
@@ -437,14 +586,25 @@ bool isMathy(const QString &line) {
     return false;
 }
 
-BoxP layoutLine(const QString &line, const QFont &font) {
+BoxP layoutLine(const QString &line, const QFont &font, const Options &opt) {
     Layouter L;
     L.base = font;
-    if (!isMathy(line)) return L.text(line, 1.0);
-    Builder b;
-    b.s = line;
-    std::vector<LP> items = b.seq(QChar());
-    return L.row(items, 1.0);
+    if (!isMathy(line)) return L.textBox(line, 1.0, 0);
+    return L.row(buildTree(line, opt), 1.0);
+}
+
+std::vector<Stop> caretStops(const BoxP &b) {
+    std::vector<Stop> out;
+    if (b) b->stops(0, 0, out);
+    return out;
+}
+
+std::optional<int> fracJump(const QString &line, int pos, bool down, const Options &opt) {
+    return jumpIn(buildTree(line, opt), pos, down);
+}
+
+std::optional<int> structureEnd(const QString &line, int pos, const Options &opt) {
+    return endIn(buildTree(line, opt), pos);
 }
 
 } // namespace layout

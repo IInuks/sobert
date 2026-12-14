@@ -434,6 +434,7 @@ std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
 
 Style detectStyle(const QString &text) {
     Style st;
+    st.fracParens = true;
     QString t = text.trimmed();
     st.spaced = t.contains(' ');
     for (int i = 1; i + 1 < t.size(); ++i)
@@ -446,9 +447,13 @@ static QString decimalOrFraction(long long n, long long d, const Style &st) {
     int twos = 0, fives = 0;
     while (q % 2 == 0) { q /= 2; ++twos; }
     while (q % 5 == 0) { q /= 5; ++fives; }
-    if (q != 1) return QString("%1/%2").arg(n).arg(d);
+    auto frac = [&] {
+        if (!st.fracParens) return QString("%1/%2").arg(n).arg(d);
+        return (n < 0 ? QString("-") : QString()) + QString("(%1)/(%2)").arg(n < 0 ? -n : n).arg(d);
+    };
+    if (q != 1) return frac();
     int places = std::max(twos, fives);
-    if (places > 12) return QString("%1/%2").arg(n).arg(d);
+    if (places > 12) return frac();
     __int128 scale = 1;
     for (int k = 0; k < places; ++k) scale *= 10;
     __int128 v = (__int128)n * (scale / d);
@@ -517,8 +522,8 @@ QString format(const Poly &p, const Style &st) {
             QString num = (an == 1 && !numVars.isEmpty()) ? numVars : QString::number(an) + numVars;
             QString den = (ad == 1 ? QString() : QString::number(ad)) + denVars;
             int dfac = (ad == 1 ? 0 : 1) + factorCount(t.mono, false);
-            if (dfac > 1) den = "(" + den + ")";
-            body = num + "/" + den;
+            if (st.fracParens) body = "(" + num + ")/(" + den + ")";
+            else body = num + "/" + (dfac > 1 ? "(" + den + ")" : den);
         }
 
         if (first) {
@@ -550,9 +555,8 @@ std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Sty
     if (p && p->isConstant()) {
         Rational v = p->constantValue();
         QString res = formatNumber(v, st);
-        QString compact = expr;
-        compact.remove(' ');
-        if (res != compact) return res;
+        auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
+        if (bare(res) != bare(expr)) return res;
         return formatApprox(v.toDouble(), st); // 10/3 -> 3.3333
     }
     if (p) return std::nullopt; // Variablen ohne Wert: nicht helfen
@@ -588,6 +592,24 @@ std::optional<std::pair<QChar, Value>> definition(const QString &lineIn, const D
     v.exact = false;
     v.d = *d;
     return std::make_pair(name[0], v);
+}
+
+std::optional<QString> simplify(const QString &text) {
+    // Wörter (3+ Buchstaben am Stück) sind Text, keine Rechnung
+    int run = 0;
+    for (QChar c : text) {
+        run = (c.isLetter() && c != PI) ? run + 1 : 0;
+        if (run >= 3) return std::nullopt;
+    }
+    Style st = detectStyle(text);
+    QStringList out;
+    for (const QString &side : text.split('=')) {
+        if (side.trimmed().isEmpty()) return std::nullopt;
+        auto p = toPoly(parse(side), {});
+        if (!p) return std::nullopt;
+        out << format(*p, st);
+    }
+    return out.join(st.spaced ? " = " : "=");
 }
 
 std::optional<QString> transform(const QString &equation, const QString &opText, QString *error) {
@@ -678,9 +700,7 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
                 if (q) {
                     r = *q;
                 } else {
-                    QString num = format(*p, st), den = format(*a, st);
-                    if (p->terms.size() > 1) num = "(" + num + ")";
-                    outSides << num + "/(" + den + ")";
+                    outSides << "(" + format(*p, st) + ")/(" + format(*a, st) + ")";
                     continue;
                 }
                 break;

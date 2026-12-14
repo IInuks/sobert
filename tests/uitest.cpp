@@ -38,6 +38,45 @@ int main(int argc, char **argv) {
     key(e, Qt::Key_Tab);
     check(e, "Abschreiben Tab", "7+b=c =\n7+b=c");
 
+    reset(e); keys(e, "i1+4+6=11 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "= Enter fasst Gleichung zusammen", "1+4+6=11 =\n11=11");
+    reset(e); keys(e, "i2a+3a+b=7="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "= Enter mit Variablen", "2a+3a+b=7=\n5a+b=7");
+    reset(e); keys(e, "i3*4+2a+a ="); key(e, Qt::Key_Return);
+    check(e, "Rechnung: neue Zeile beginnt mit =", "3*4+2a+a =\n= ");
+    key(e, Qt::Key_Tab);
+    check(e, "Rechnung zusammengefasst", "3*4+2a+a =\n= 12+3a");
+    reset(e); keys(e, "i1+1="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "1+1= Enter", "1+1=\n= 2");
+    reset(e); keys(e, "ia=10"); key(e, Qt::Key_Return); keys(e, "a+2 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Variablenwert bei = Enter", "a=10\na+2 =\n= 12");
+
+    reset(e); keys(e, "i√2+1 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Wurzel bei = Enter", "√2+1 =\n= 2.4142");
+    reset(e); keys(e, "iErgebnis ="); key(e, Qt::Key_Return);
+    check(e, "Text mit = bleibt Text", "Ergebnis =\n");
+
+    // Brüche
+    reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "3"); key(e, Qt::Key_Down); keys(e, "4");
+    key(e, Qt::Key_Tab); keys(e, "+1");
+    check(e, "Strg+B, ↓, Tab", "(3)/(4)+1");
+    key(e, Qt::Key_Home); key(e, Qt::Key_Right); key(e, Qt::Key_Right); key(e, Qt::Key_Down); key(e, Qt::Key_Up); keys(e, "0");
+    check(e, "↓↑ im Bruch", "(30)/(4)+1");
+    reset(e); keys(e, "i3/"); key(e, Qt::Key_Tab); keys(e, "4");
+    check(e, "3/ Tab -> Bruch", "(3)/(4)");
+    reset(e); keys(e, "i2x/"); key(e, Qt::Key_Tab); keys(e, "y");
+    check(e, "2x/ Tab", "(2x)/(y)");
+    reset(e); keys(e, "i(a+b)/"); key(e, Qt::Key_Tab); keys(e, "c");
+    check(e, "(a+b)/ Tab", "(a+b)/(c)");
+    reset(e); keys(e, "i3/4");
+    check(e, "3/4 ohne Tab bleibt", "3/4");
+    reset(e); keys(e, "i(3)/(4)x"); key(e, Qt::Key_Escape); keys(e, "0l");
+    printf("%s l überspringt Klammer (Spalte %d)\n", e.cursorCol() == 1 ? "ok  " : "FAIL", e.cursorCol());
+    if (e.cursorCol() != 1) ++fails;
+    keys(e, "l");
+    printf("%s l springt in den Nenner (Spalte %d)\n", e.cursorCol() == 5 ? "ok  " : "FAIL", e.cursorCol());
+    if (e.cursorCol() != 5) ++fails;
+
     reset(e); keys(e, "ia=10"); key(e, Qt::Key_Return); keys(e, "b=a/4"); key(e, Qt::Key_Return);
     keys(e, "a*b+1="); key(e, Qt::Key_Tab);
     check(e, "Variablen", "a=10\nb=a/4\na*b+1=26");
@@ -74,8 +113,8 @@ int main(int argc, char **argv) {
     keys(e, "u");
 
     // Screenshot mit Mathe-Darstellung
-    e.setText("Mathe-Notizen\n3/4 + 1/2 = 5/4\n(a+b)/(c-d) = x^2\n√(x+1) + ∛27 + √[5](32)\nx^(n-1) · 2^10 = 1024\na = 10\nb = a/4 + √2\n\n2x+4=10 | -4\n2x=6 | :2\nx=3");
-    keys(e, "G");
+    e.setText("Mathe-Notizen\n(3)/(4) + (1)/(2) = (5)/(4)\n(a+b)/(c-d) = x^2\n√(x+1) + ∛27 + √[5](32)\nx^(n-1) · 2^10 = 1024\na = 10\nb = (a)/(4) + √2\n\n2x+4=10 | -4\n2x=6 | :2\nx=3\n3/4 bleibt ein Schrägstrich");
+    keys(e, "Go"); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "x+1");
     QApplication::processEvents();
     e.grab().save("build/screenshot.png");
     printf("\n%d Fehler\n", fails);

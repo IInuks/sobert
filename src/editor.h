@@ -14,6 +14,14 @@ class Editor : public QWidget {
     Q_OBJECT
 public:
     enum Mode { Normal, Insert, Visual, VisualLine, Command, Search };
+    struct Settings {
+        bool autoFrac = true;      // "3/" -> Tab macht einen Bruch
+        bool allSlashFrac = false; // jedes a/b als Bruch zeigen
+        bool liveCursor = true;    // Cursor-Zeile auch als Mathe zeigen
+        bool suggestions = true;   // Rechenergebnisse vorschlagen
+        bool simplify = true;      // "= Enter" fasst zusammen
+        bool relNumbers = true;    // relative Zeilennummern
+    };
 
     explicit Editor(QWidget *parent = nullptr);
 
@@ -27,6 +35,9 @@ public:
     int cursorCol() const { return col; }
 
     void insertSnippet(const QString &text, int cursorBack);
+    void insertFraction() { insertSnippet("()/()", 4); }
+    void setSettings(const Settings &s);
+    const Settings &settings() const { return cfg; }
     void zoom(int delta);
     void toggleRaw();
     void message(const QString &m, bool error = false);
@@ -39,6 +50,7 @@ public:
     std::function<void(bool force)> onNew;
     std::function<void()> onHelp;
     std::function<void()> onCharMenu;
+    std::function<void()> onSettings;
 
 signals:
     void modifiedChanged(bool);
@@ -93,6 +105,7 @@ private:
     bool dismissed = false;
 
     // Darstellung
+    Settings cfg;
     bool rawAll = false;
     QFont fnt;
     double hOffset = 0;
@@ -144,6 +157,14 @@ private:
     double gutterWidth() const;
     double textHeight() const;
     double xOfCol(int r, int c) const;
+    layout::Options lopts() const { layout::Options o; o.allSlashFrac = cfg.allSlashFrac; return o; }
+    std::vector<layout::Stop> stopsFor(int r) const;
+    std::optional<layout::Stop> caretAt(int r, int c) const;
+    int stepVisible(int c, int dir) const;
+    double cursorX() const;
+    void drawGhost(QPainter &p, double x, double base) const;
+    bool fracOffer() const;
+    void acceptFrac();
     int colAtX(int r, double x) const;
     void ensureVisible();
 };
