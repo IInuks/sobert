@@ -253,7 +253,7 @@ CharMenu::CharMenu(QWidget *parent) : QDialog(parent) {
     scroll->viewport()->setStyleSheet("background:#1e1f24;");
     lay->addWidget(scroll);
 
-    auto *hint = new QLabel("Tippen = suchen · Pfeile/Tab = wählen · Enter = einfügen · Esc = schließen", this);
+    auto *hint = new QLabel("Tippen = suchen · Pfeile = wählen · Tab/Enter = einfügen · Esc = schließen", this);
     lay->addWidget(hint);
 
     grid->onPick = [this](const CharEntry *e) { pick(e); };
@@ -280,7 +280,7 @@ bool CharMenu::eventFilter(QObject *o, QEvent *e) {
         bool ctrl = k->modifiers() & Qt::ControlModifier;
         switch (k->key()) {
         case Qt::Key_Left: grid->move(-1, 0); break;
-        case Qt::Key_Right: case Qt::Key_Tab: grid->move(1, 0); break;
+        case Qt::Key_Right: grid->move(1, 0); break;
         case Qt::Key_Backtab: grid->move(-1, 0); break;
         case Qt::Key_Up: grid->move(0, -1); break;
         case Qt::Key_Down: grid->move(0, 1); break;
@@ -288,7 +288,7 @@ bool CharMenu::eventFilter(QObject *o, QEvent *e) {
         case Qt::Key_P: if (!ctrl) return false; grid->move(-1, 0); break;
         case Qt::Key_J: if (!ctrl) return false; grid->move(0, 1); break;
         case Qt::Key_K: if (!ctrl) return false; grid->move(0, -1); break;
-        case Qt::Key_Return: case Qt::Key_Enter:
+        case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Tab:
             if (!grid->shown.empty()) pick(grid->shown[grid->sel]);
             return true;
         default: return false;
