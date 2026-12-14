@@ -49,7 +49,8 @@ struct Poly {
 struct Node;
 using NodeP = std::shared_ptr<Node>;
 struct Node {
-    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root } kind;
+    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root, Func, Deg } kind;
+    QString func;   // Func: sin, cos, …
     Rational num;   // Num
     QChar var;      // Var
     NodeP a, b;     // Operanden; Root: a = Index, b = Radikand
@@ -84,6 +85,19 @@ std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Sty
 
 // Zeile "a = 10" (oder "b = 2a + 1" mit bekanntem a) -> Definition
 std::optional<std::pair<QChar, Value>> definition(const QString &line, const Defs &defs);
+
+// Winkel in Grad (true) oder Bogenmaß (false) für sin, cos, tan, arcsin, …
+void setDegrees(bool on);
+bool degrees();
+
+// bekannte Funktionen: sin cos tan arcsin arccos arctan ln log lg exp abs …
+const QStringList &functionNames();
+
+// Sieht das nach normalem Text aus (Wörter ab 3 Buchstaben, Funktionsnamen ausgenommen)?
+bool looksLikeText(const QString &s);
+
+// fehlende schließende Klammern am Ende ergänzen: "√(9+7" -> "√(9+7)"
+QString closeBrackets(const QString &s);
 
 // Zusammenfassen ohne Einsetzen: "1+4+6=11" -> "11=11", "2a+3a+b" -> "5a+b"
 std::optional<QString> simplify(const QString &text);

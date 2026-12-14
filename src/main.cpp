@@ -122,7 +122,17 @@ static QString mathHtml() {
 Das Ergebnis erscheint grau, <b>Tab</b> übernimmt es.
 Nur reine Zahlen werden ausgerechnet – Gleichungen löst du selbst.</p>
 <p>Geht: <code>+ - * · : / ^ ( )</code>, Dezimalkomma, <code>√16</code>, <code>∛27</code>,
-<code>√[5](32)</code>, <code>π</code>. Nicht abbrechende Ergebnisse werden auf 4 Stellen gerundet.</p>
+<code>√[5](32)</code>, <code>π</code>. Nicht abbrechende Ergebnisse werden auf 4 Stellen gerundet.
+Fehlende Klammern am Ende werden fürs Rechnen ergänzt.</p>
+
+<h3>Funktionen</h3>
+<p><code>sin cos tan cot arcsin arccos arctan</code> (auch <code>asin acos atan</code>),
+<code>sinh cosh tanh</code>, <code>ln</code>, <code>log</code>/<code>lg</code> (Zehnerlogarithmus),
+<code>exp</code>, <code>abs</code>, <code>sqrt</code>.<br>
+Schreibweise: <code>sin(30)</code>, <code>sin 30°</code> oder <code>sinx</code>.
+Winkel sind in <b>Grad</b> – umstellen auf Bogenmaß in den Einstellungen (Strg+,).
+Mit <code>°</code> hinter einer Zahl ist sie auch im Bogenmaß-Modus in Grad gemeint.
+Alle Funktionen sind auch im Strg+K-Menü unter „Funktionen“ (Suche: „sin“, „log“ …).</p>
 
 <h3>Variablen</h3>
 <p><code>a=10</code> in einer Zeile definiert <code>a</code> für alle Zeilen darunter.
@@ -219,6 +229,8 @@ public:
         add(lay, "Rechenergebnisse vorschlagen   (1+1= → 2)", &Editor::Settings::suggestions, c);
         add(lay, "= Enter fasst zusammen   (1+4+6=11 → 11=11)", &Editor::Settings::simplify, c);
         add(lay, "Relative Zeilennummern   (für 5j, 3dd …)", &Editor::Settings::relNumbers, c);
+        add(lay, "Klammern automatisch schließen   ( → ()", &Editor::Settings::autoClose, c);
+        add(lay, "Winkel in Grad   (aus = Bogenmaß)   sin(30) = 0.5", &Editor::Settings::degrees, c);
         lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
         boxes.front()->setFocus();
     }
@@ -266,6 +278,8 @@ public:
         q.setValue("suggestions", s.suggestions);
         q.setValue("simplify", s.simplify);
         q.setValue("relNumbers", s.relNumbers);
+        q.setValue("autoClose", s.autoClose);
+        q.setValue("degrees", s.degrees);
     }
     static Editor::Settings load() {
         QSettings q;
@@ -276,6 +290,8 @@ public:
         s.suggestions = q.value("suggestions", s.suggestions).toBool();
         s.simplify = q.value("simplify", s.simplify).toBool();
         s.relNumbers = q.value("relNumbers", s.relNumbers).toBool();
+        s.autoClose = q.value("autoClose", s.autoClose).toBool();
+        s.degrees = q.value("degrees", s.degrees).toBool();
         return s;
     }
 };
@@ -305,7 +321,7 @@ public:
         chars->addAction("Bruch einsetzen", QKeySequence("Ctrl+B"), this, [this] { ed->insertFraction(); });
         chars->addSeparator();
         // Schnellzugriff per Maus
-        for (const char *g : {"Wurzeln & Brüche", "Rechenzeichen", "Griechisch", "Mengen", "Logik & Pfeile"}) {
+        for (const char *g : {"Wurzeln & Brüche", "Funktionen", "Rechenzeichen", "Griechisch", "Mengen", "Logik & Pfeile"}) {
             auto *sub = chars->addMenu(QString::fromUtf8(g));
             for (auto &e : charEntries()) {
                 if (e.group != QString::fromUtf8(g)) continue;

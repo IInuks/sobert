@@ -717,7 +717,11 @@ void Editor::keyInsert(QKeyEvent *e) {
     case Qt::Key_Backspace:
         if (col > 0) {
             modify();
-            lines[row].remove(col - 1, 1);
+            const QString &ln = lines[row];
+            // leeres Klammerpaar () zusammen löschen
+            bool pair = cfg.autoClose && col < ln.size() &&
+                        ((ln[col - 1] == '(' && ln[col] == ')') || (ln[col - 1] == '[' && ln[col] == ']'));
+            lines[row].remove(col - 1, pair ? 2 : 1);
             --col;
         } else if (row > 0) {
             modify();
@@ -746,8 +750,18 @@ void Editor::keyInsert(QKeyEvent *e) {
     }
     QString t = e->text();
     if (!t.isEmpty() && t[0].isPrint() && !(e->modifiers() & Qt::AltModifier)) {
+        const QString &ln = lines[row];
+        QChar next = col < ln.size() ? ln[col] : QChar();
+        if (cfg.autoClose && t.size() == 1 && (t == ")" || t == "]") && next == t[0]) {
+            ++col; // schließende Klammer überspringen
+            return;
+        }
         modify();
         insertText(normalizeInput(t));
+        if (cfg.autoClose && (t == "(" || t == "[") && (next.isNull() || next.isSpace() || QString(")]=+-*/·:|").contains(next))) {
+            insertText(t == "(" ? ")" : "]");
+            --col;
+        }
     }
 }
 
@@ -928,13 +942,9 @@ QString Editor::suggestionProblem() const {
     const QString &line = lines[row];
     QString expr = suggestionExpr(line);
     if (expr.isNull() || !liveSuggestion().isEmpty()) return {};
-    int run = 0;
-    for (QChar c : expr) {
-        run = c.isLetter() ? run + 1 : 0;
-        if (run >= 3) return {}; // Text
-    }
+    if (math::looksLikeText(expr)) return {};
     QString err;
-    if (!math::parse(expr, &err)) return "Kein Vorschlag: " + err;
+    if (!math::parse(math::closeBrackets(expr), &err)) return "Kein Vorschlag: " + err;
     // Zeichen, die als Variable gelesen werden, aber keine normalen Buchstaben sind
     for (QChar c : expr) {
         bool normal = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c.unicode() >= 0x0370 && c.unicode() <= 0x03FF);
@@ -1004,11 +1014,8 @@ bool Editor::handleMathEnter() {
                                                       : "Tab übernimmt die Gleichung");
         } else {
             // kein Rechenausdruck (Text, Wörter): normale neue Zeile
-            int run = 0;
-            for (QChar c : body) {
-                run = (c.isLetter() && c != QChar(0x03C0)) ? run + 1 : 0;
-                if (run >= 3) return false;
-            }
+            if (math::looksLikeText(body)) return false;
+            body = math::closeBrackets(body);
             if (!math::parse(body)) return false;
             QString res;
             if (cfg.simplify) {
@@ -1056,6 +1063,7 @@ layout::BoxP Editor::boxFor(int r) const {
 
 void Editor::setSettings(const Settings &s) {
     cfg = s;
+    math::setDegrees(s.degrees);
     layoutCache.clear();
     clampCursor();
     update();

@@ -64,6 +64,24 @@ int main(int argc, char **argv) {
     QApplication::processEvents();
     e.grab().save("build/problem.png");
 
+    // Klammern & Funktionen
+    reset(e); keys(e, "i(");
+    check(e, "( schließt sich selbst", "()");
+    keys(e, "3)+1");
+    check(e, ") wird übersprungen", "(3)+1");
+    reset(e); keys(e, "i(");
+    key(e, Qt::Key_Backspace);
+    check(e, "Backspace löscht () zusammen", "");
+    reset(e); keys(e, QString::fromUtf8("i√(30^2+5^2) ="));
+    key(e, Qt::Key_Tab);
+    check(e, "Wurzelklammer zu vor =", QString::fromUtf8("√(30^2+5^2) = 30.4138"));
+    reset(e); keys(e, "isin(30)+cos(60)="); key(e, Qt::Key_Tab);
+    check(e, "sin+cos", "sin(30)+cos(60)=1");
+    reset(e); keys(e, "iarctan(1) ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "arctan = Enter", "arctan(1) =\n= 45");
+    e.insertSnippet("sin()", 1); keys(e, "90");
+    check(e, "Menü-Snippet sin()", "arctan(1) =\n= 45sin(90)");
+
     // Brüche
     reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "3"); key(e, Qt::Key_Down); keys(e, "4");
     key(e, Qt::Key_Tab); keys(e, "+1");

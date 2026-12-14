@@ -1,5 +1,6 @@
 #include "mathengine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -255,6 +256,9 @@ struct Parser {
             } else if (c == QChar(0x00B2) || c == QChar(0x00B3)) {
                 ++i;
                 b = mk(Node::Pow, b, mkNum(Rational(c == QChar(0x00B2) ? 2 : 3)));
+            } else if (c == QChar(0x00B0)) {
+                ++i;
+                b = mk(Node::Deg, b);
             } else {
                 break;
             }
@@ -309,6 +313,19 @@ struct Parser {
         }
         if (c == PI) { ++i; return mk(Node::Pi); }
         if (c.isLetter()) {
+            // Funktion? (längster Name zuerst)
+            for (const QString &f : functionNames()) {
+                if (s.mid(i, f.size()).compare(f, Qt::CaseInsensitive) != 0) continue;
+                i += f.size();
+                NodeP arg;
+                if (peek() == '(') arg = group(')');
+                else arg = power(); // sin 30°, ln x
+                if (!arg) { if (err.isEmpty()) err = f + ": Argument fehlt"; return nullptr; }
+                auto n = mk(Node::Func, arg);
+                n->func = f.toLower();
+                if (n->func == "sqrt") { n->kind = Node::Root; n->a = mkNum(Rational(2)); n->b = arg; }
+                return n;
+            }
             ++i;
             auto n = mk(Node::Var);
             n->var = c;
@@ -351,6 +368,11 @@ static std::optional<Poly> polyRec(const NodeP &n, const Defs &defs) {
         return Poly::constant(it->second.r);
     }
     case Node::Pi: return std::nullopt;
+    case Node::Func: return std::nullopt;
+    case Node::Deg: {
+        if (!degrees()) return std::nullopt;
+        return polyRec(n->a, defs);
+    }
     case Node::Neg: {
         auto a = polyRec(n->a, defs);
         if (!a) return std::nullopt;
@@ -405,6 +427,44 @@ std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
         auto a = toDouble(n->a, defs);
         if (!a) return std::nullopt;
         return -*a;
+    }
+    case Node::Deg: {
+        auto a = toDouble(n->a, defs);
+        if (!a) return std::nullopt;
+        return degrees() ? *a : *a * M_PI / 180.0;
+    }
+    case Node::Func: {
+        auto a = toDouble(n->a, defs);
+        if (!a) return std::nullopt;
+        double x = *a;
+        const double toRad = degrees() ? M_PI / 180.0 : 1.0;
+        const QString &f = n->func;
+        double r;
+        auto trig = [&](double v) { // Rundungsrauschen weg: sin(180°) = 0
+            return std::fabs(v) < 1e-12 ? 0.0 : v;
+        };
+        if (f == "sin") r = trig(std::sin(x * toRad));
+        else if (f == "cos") r = trig(std::cos(x * toRad));
+        else if (f == "tan") {
+            double c = std::cos(x * toRad);
+            if (std::fabs(c) < 1e-12) return std::nullopt; // tan(90°) gibt es nicht
+            r = trig(std::sin(x * toRad) / c);
+        } else if (f == "cot") {
+            double sn = std::sin(x * toRad);
+            if (std::fabs(sn) < 1e-12) return std::nullopt;
+            r = trig(std::cos(x * toRad) / sn);
+        } else if (f == "arcsin" || f == "asin") { if (x < -1 || x > 1) return std::nullopt; r = std::asin(x) / toRad; }
+        else if (f == "arccos" || f == "acos") { if (x < -1 || x > 1) return std::nullopt; r = std::acos(x) / toRad; }
+        else if (f == "arctan" || f == "atan") r = std::atan(x) / toRad;
+        else if (f == "sinh") r = std::sinh(x);
+        else if (f == "cosh") r = std::cosh(x);
+        else if (f == "tanh") r = std::tanh(x);
+        else if (f == "ln") { if (x <= 0) return std::nullopt; r = std::log(x); }
+        else if (f == "log" || f == "lg") { if (x <= 0) return std::nullopt; r = std::log10(x); }
+        else if (f == "exp") r = std::exp(x);
+        else if (f == "abs") r = std::fabs(x);
+        else return std::nullopt;
+        return ok(r);
     }
     default: break;
     }
@@ -547,7 +607,42 @@ static bool isPlainNumber(const QString &s) {
     return true;
 }
 
-std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Style &st) {
+static bool degMode = true;
+void setDegrees(bool on) { degMode = on; }
+bool degrees() { return degMode; }
+
+const QStringList &functionNames() {
+    static const QStringList names = {"arcsin", "arccos", "arctan", "asin", "acos", "atan", "sinh", "cosh",
+                                      "tanh", "sqrt", "sin", "cos", "tan", "cot", "exp", "abs", "log", "ln", "lg"};
+    return names;
+}
+
+bool looksLikeText(const QString &s) {
+    QString t = s;
+    for (const QString &f : functionNames()) t.replace(f, "(", Qt::CaseInsensitive);
+    int run = 0;
+    for (QChar c : t) {
+        run = (c.isLetter() && c != PI) ? run + 1 : 0;
+        if (run >= 3) return true;
+    }
+    return false;
+}
+
+QString closeBrackets(const QString &s) {
+    QString stack;
+    for (QChar c : s) {
+        if (c == '(') stack += ')';
+        else if (c == '[') stack += ']';
+        else if ((c == ')' || c == ']') && !stack.isEmpty() && stack.back() == c) stack.chop(1);
+    }
+    QString t = s;
+    while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
+    std::reverse(stack.begin(), stack.end());
+    return t + stack;
+}
+
+std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const Style &st) {
+    QString expr = closeBrackets(exprIn);
     if (expr.trimmed().isEmpty() || isPlainNumber(expr)) return std::nullopt;
     NodeP n = parse(expr);
     if (!n) return std::nullopt;
@@ -596,11 +691,7 @@ std::optional<std::pair<QChar, Value>> definition(const QString &lineIn, const D
 
 std::optional<QString> simplify(const QString &text) {
     // Wörter (3+ Buchstaben am Stück) sind Text, keine Rechnung
-    int run = 0;
-    for (QChar c : text) {
-        run = (c.isLetter() && c != PI) ? run + 1 : 0;
-        if (run >= 3) return std::nullopt;
-    }
+    if (looksLikeText(text)) return std::nullopt;
     Style st = detectStyle(text);
     QStringList out;
     for (const QString &side : text.split('=')) {

@@ -21,6 +21,8 @@ public:
         bool suggestions = true;   // Rechenergebnisse vorschlagen
         bool simplify = true;      // "= Enter" fasst zusammen
         bool relNumbers = true;    // relative Zeilennummern
+        bool autoClose = true;     // ( tippt gleich ) dazu
+        bool degrees = true;       // sin/cos/tan in Grad (sonst Bogenmaß)
     };
 
     explicit Editor(QWidget *parent = nullptr);

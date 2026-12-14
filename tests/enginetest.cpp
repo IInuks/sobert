@@ -65,6 +65,36 @@ int main() {
     ev("2√9", "6");
     ev("π", "3.1416");
     ev("√(-4)", "<keins>");
+    ev("sin(30)", "0.5");
+    ev("cos(60)", "0.5");
+    ev("tan(45)", "1");
+    ev("sin 30°", "0.5");
+    ev("sinx", "<keins>");
+    ev("2sin(30)+1", "2");
+    ev("arctan(1)", "45");
+    ev("arcsin(0,5)", "30");
+    ev("asin(2)", "<keins>");
+    ev("tan(90)", "<keins>");
+    ev("log(1000)", "3");
+    ev("ln(1)", "0");
+    ev("sin(a·3)", "0.5");
+    ev("√(30^2+5^2", "30.4138");
+    ev("sqrt(16)", "4");
+    {
+        math::setDegrees(false);
+        auto r = math::evaluate("sin(π/2)", {}, {});
+        bool ok = r && *r == "1"; if (!ok) ++fails;
+        printf("%s eval  sin(π/2) im Bogenmaß -> %s\n", ok ? "ok  " : "FAIL", r ? r->toUtf8().constData() : "<keins>");
+        r = math::evaluate("sin(30°)", {}, {});
+        ok = r && *r == "0.5"; if (!ok) ++fails;
+        printf("%s eval  sin(30°) im Bogenmaß -> %s\n", ok ? "ok  " : "FAIL", r ? r->toUtf8().constData() : "<keins>");
+        math::setDegrees(true);
+    }
+    {
+        bool ok = math::looksLikeText("Hallo") && !math::looksLikeText("sin(30)+arctan(x)") && math::looksLikeText("Ergebnis");
+        if (!ok) ++fails;
+        printf("%s looksLikeText\n", ok ? "ok  " : "FAIL");
+    }
     ev("∛(-8)", "-2");
     ev("5", "<keins>");
     ev("1/0", "<keins>");
