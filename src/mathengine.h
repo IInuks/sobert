@@ -1,9 +1,12 @@
-// Kleine Mathe-Engine: Ausdrücke parsen, als Polynome mit rationalen
-// Koeffizienten vereinfachen, Gleichungen umformen.
+// Mathe-Engine: Ausdrücke parsen (Syntaxbaum), exakt als Polynome mit
+// rationalen Koeffizienten vereinfachen, sonst numerisch rechnen;
+// Gleichungen umformen; Variablen-Definitionen (a=10).
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -15,6 +18,7 @@ struct Rational {
     Rational(long long num, long long den = 1);
     bool isZero() const { return n == 0; }
     bool isInteger() const { return d == 1; }
+    double toDouble() const { return double(n) / double(d); }
 };
 
 Rational operator+(Rational a, Rational b);
@@ -38,27 +42,47 @@ struct Poly {
     static Poly variable(QChar v);
     bool isConstant() const;
     Rational constantValue() const;
-    bool isMonomial() const { return terms.size() <= 1; }
 };
 
-Poly add(const Poly &a, const Poly &b);
-Poly neg(const Poly &a);
-Poly mul(const Poly &a, const Poly &b);
-std::optional<Poly> div(const Poly &a, const Poly &b);
+// ---------- Syntaxbaum ----------
+
+struct Node;
+using NodeP = std::shared_ptr<Node>;
+struct Node {
+    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root } kind;
+    Rational num;   // Num
+    QChar var;      // Var
+    NodeP a, b;     // Operanden; Root: a = Index, b = Radikand
+};
+
+// Wert einer definierten Variablen
+struct Value {
+    bool exact = true;
+    Rational r;
+    double d = 0;
+};
+using Defs = std::map<QChar, Value>;
 
 struct Style {
     bool spaced = false;    // "a + b = 7" statt "a+b=7"
     bool comma = false;     // Dezimalkomma statt Punkt
 };
 
-// Parsen; std::nullopt bei Syntaxfehler oder Division durch 0
-std::optional<Poly> parse(const QString &expr, QString *error = nullptr);
+NodeP parse(const QString &expr, QString *error = nullptr);
+std::optional<Poly> toPoly(const NodeP &n, const Defs &defs);
+std::optional<double> toDouble(const NodeP &n, const Defs &defs);
+
 QString format(const Poly &p, const Style &st);
 QString formatNumber(Rational r, const Style &st);
+QString formatApprox(double v, const Style &st);
 Style detectStyle(const QString &text);
 
-// "1 + 1" -> "2"; nur wenn der Ausdruck ohne Variablen ist.
-std::optional<QString> evaluate(const QString &expr, const Style &st);
+// "1 + 1" -> "2", "a*2" -> "20" (mit a=10), "√2" -> "≈ 1.4142".
+// Nur wenn sich nach Einsetzen eine Zahl ergibt.
+std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Style &st);
+
+// Zeile "a = 10" (oder "b = 2a + 1" mit bekanntem a) -> Definition
+std::optional<std::pair<QChar, Value>> definition(const QString &line, const Defs &defs);
 
 // Gleichung umformen: equation = "a+b=7", op = "-b" -> "a=7-b"
 std::optional<QString> transform(const QString &equation, const QString &op,

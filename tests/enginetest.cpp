@@ -6,11 +6,23 @@ static int fails = 0;
 
 static void ev(const char *in, const char *want) {
     auto st = math::detectStyle(in);
-    auto r = math::evaluate(in, st);
+    math::Defs defs;
+    defs['a'] = math::Value{true, math::Rational(10), 10};
+    auto r = math::evaluate(QString::fromUtf8(in), defs, st);
     QString got = r ? *r : "<keins>";
     bool ok = got == QString::fromUtf8(want);
     if (!ok) ++fails;
     printf("%s eval  %-22s -> %s\n", ok ? "ok  " : "FAIL", in, got.toUtf8().constData());
+}
+
+static void def(const char *line, const char *want) {
+    math::Defs d;
+    d['a'] = math::Value{true, math::Rational(10), 10};
+    auto r = math::definition(QString::fromUtf8(line), d);
+    QString got = r ? QString(r->first) + "=" + (r->second.exact ? math::formatNumber(r->second.r, {}) : math::formatApprox(r->second.d, {})) : "<keins>";
+    bool ok = got == QString::fromUtf8(want);
+    if (!ok) ++fails;
+    printf("%s def   %-22s -> %s\n", ok ? "ok  " : "FAIL", line, got.toUtf8().constData());
 }
 
 static void tr(const char *eq, const char *op, const char *want) {
@@ -29,13 +41,22 @@ int main() {
     ev("1/4", "0.25");
     ev("1,5*2", "3");
     ev("1,5+1", "2,5");
-    ev("10/3", "≈ 3.3333");
+    ev("10/3", "3.3333");
     ev("20/6", "10/3");
     ev("1/4", "0.25");
     ev("2(3+4)", "14");
     ev("-3-4", "-7");
     ev("7:2", "3.5");
-    ev("a+1", "<keins>");
+    ev("a+1", "11");
+    ev("b+1", "<keins>");
+    ev("√16", "4");
+    ev("√2", "1.4142");
+    ev("∛27", "3");
+    ev("√[3](8)", "2");
+    ev("2√9", "6");
+    ev("π", "3.1416");
+    ev("√(-4)", "<keins>");
+    ev("∛(-8)", "-2");
     ev("5", "<keins>");
     ev("1/0", "<keins>");
 
@@ -52,8 +73,19 @@ int main() {
     tr("2a+2b=4", "/(a+b)", "2=4/(a+b)");
     tr("x=7-b", "^2", "x^2=49-14b+b^2");
     tr("x/3=y", "*3", "x=3y");
-    tr("a=b", "%2", "<Fehler: Umformung muss mit + - * / : oder ^ beginnen>");
+    tr("a=b", "%2", "<Fehler: Umformung muss mit + - * / : ^ oder √ beginnen>");
+    tr("x^2=16", "√", "x=4");
+    tr("x²=7", "√", "x=√7");
+    tr("x^3=a+1", "∛", "x=∛(a+1)");
+    tr("x=3", "²", "x^2=9");
     tr("0,5x=2", "/0,5", "x=4");
+
+    def("b=10", "b=10");
+    def("b = 2a + 1", "b=21");
+    def("c=√2", "c=1.4142");
+    def("x=7-y", "<keins>");
+    def("Hallo Welt", "<keins>");
+    def("b=a/4=", "b=2.5");
 
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;

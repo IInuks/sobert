@@ -1,34 +1,83 @@
-// Tastatur-Test des Editors (offscreen)
+// Tastatur-Test des Vim-Editors (offscreen) + Screenshot
 #include "../src/editor.h"
 #include <QApplication>
 #include <QTest>
+#include <QKeyEvent>
 #include <cstdio>
 static int fails = 0;
 static void check(Editor &e, const char *what, const QString &want) {
-    QString got = e.toPlainText();
+    QString got = e.text();
     bool ok = got == want; if (!ok) ++fails;
-    printf("%s %s\n   %s\n", ok ? "ok  " : "FAIL", what, got.replace('\n', " ⏎ ").toUtf8().constData());
+    printf("%s %s\n   %s\n", ok ? "ok  " : "FAIL", what, QString(got).replace('\n', " ⏎ ").toUtf8().constData());
+    if (!ok) printf("   erwartet: %s\n", QString(want).replace('\n', " ⏎ ").toUtf8().constData());
 }
+static void keys(Editor &e, const QString &s) {
+    for (QChar c : s) {
+        if (c.unicode() < 128) { QTest::keyClick(&e, char(c.unicode())); continue; }
+        QKeyEvent ev(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier, QString(c));
+        QApplication::sendEvent(&e, &ev);
+    }
+}
+static void key(Editor &e, Qt::Key k, Qt::KeyboardModifiers m = Qt::NoModifier) { QTest::keyClick(&e, k, m); }
+static void reset(Editor &e) { e.setText(""); }
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    Editor e; e.show();
-    QTest::keyClicks(&e, "1+1="); QTest::keyClick(&e, Qt::Key_Tab);
+    Editor e; e.resize(800, 600); e.show();
+
+    reset(e); keys(e, "i1+1="); key(e, Qt::Key_Tab);
     check(e, "1+1= Tab", "1+1=2");
-    e.clear();
-    QTest::keyClicks(&e, "a+b=7 | -b"); QTest::keyClick(&e, Qt::Key_Return); QTest::keyClick(&e, Qt::Key_Tab);
-    check(e, "Umformung gleiche Zeile", "a+b=7 | -b\na=7-b");
-    QTest::keyClick(&e, Qt::Key_Return); QTest::keyClicks(&e, "| *2"); QTest::keyClick(&e, Qt::Key_Return);
-    QTest::keyClicks(&e, "2"); QTest::keyClick(&e, Qt::Key_Tab);
+
+    reset(e); keys(e, "ia+b=7 | -b"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Umformung", "a+b=7 | -b\na=7-b");
+    key(e, Qt::Key_Return); keys(e, "| *2"); key(e, Qt::Key_Return); keys(e, "2"); key(e, Qt::Key_Tab);
     check(e, "Umformung eigene Zeile + Tippen", "a+b=7 | -b\na=7-b\n| *2\n2a=14-2b");
-    e.clear();
-    QTest::keyClicks(&e, "7+b=c ="); QTest::keyClick(&e, Qt::Key_Return);
-    check(e, "Abschreiben", "7+b=c =\n7+b=c");
-    e.clear();
-    QTest::keyClicks(&e, "Hallo Welt"); QTest::keyClick(&e, Qt::Key_Return); QTest::keyClick(&e, Qt::Key_Tab);
-    check(e, "normaler Text + Tab", "Hallo Welt\n\t");
-    e.clear();
-    QTest::keyClicks(&e, "3*4="); QTest::keyClick(&e, Qt::Key_Escape); QTest::keyClick(&e, Qt::Key_Tab);
-    check(e, "Esc verwirft", "3*4=\t");
+
+    reset(e); keys(e, "i7+b=c ="); key(e, Qt::Key_Return);
+    check(e, "Abschreiben nur Vorschlag", "7+b=c =\n");
+    key(e, Qt::Key_Tab);
+    check(e, "Abschreiben Tab", "7+b=c =\n7+b=c");
+
+    reset(e); keys(e, "ia=10"); key(e, Qt::Key_Return); keys(e, "b=a/4"); key(e, Qt::Key_Return);
+    keys(e, "a*b+1="); key(e, Qt::Key_Tab);
+    check(e, "Variablen", "a=10\nb=a/4\na*b+1=26");
+
+    reset(e); keys(e, "i√2+∛27="); key(e, Qt::Key_Tab);
+    check(e, "Wurzeln", "√2+∛27=4.4142");
+
+    reset(e); keys(e, "x^2=16 | √"); // im Normalmodus: x löscht nichts (leer) …
+    reset(e); keys(e, "ix^2=16 | √"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Wurzel-Umformung", "x^2=16 | √\nx=4");
+
+    reset(e); keys(e, "3*4="); key(e, Qt::Key_Escape);
+    keys(e, "i3*4="); key(e, Qt::Key_Escape); keys(e, "A"); key(e, Qt::Key_Tab);
+    check(e, "Esc verwirft nicht dauerhaft (A danach)", "3*4=12");
+
+    // Vim
+    reset(e); keys(e, "ieins zwei drei"); key(e, Qt::Key_Escape);
+    keys(e, "0dw"); check(e, "dw", "zwei drei");
+    keys(e, "u"); check(e, "u", "eins zwei drei");
+    key(e, Qt::Key_R, Qt::ControlModifier); check(e, "Strg+R", "zwei drei");
+    keys(e, "u$ciwvier"); key(e, Qt::Key_Escape); check(e, "ciw", "eins zwei vier");
+    keys(e, "yyp"); check(e, "yyp", "eins zwei vier\neins zwei vier");
+    keys(e, "ddu"); check(e, "dd u", "eins zwei vier\neins zwei vier");
+    keys(e, "ggdd"); check(e, "gg dd", "eins zwei vier");
+    keys(e, "oneu"); key(e, Qt::Key_Escape); keys(e, "kJ"); check(e, "o + J", "eins zwei vier neu");
+    keys(e, "0wvex"); check(e, "v e x", "eins  vier neu");
+    keys(e, "0xx"); check(e, "x mit Zahl", "ns  vier neu");
+    keys(e, "02x"); check(e, "2x", "  vier neu");
+    keys(e, "Vd"); check(e, "V d", "");
+    keys(e, "ia"); key(e, Qt::Key_Return); keys(e, "b"); key(e, Qt::Key_Return); keys(e, "c"); key(e, Qt::Key_Escape);
+    keys(e, "gg2ddp"); check(e, "2dd p", "c\na\nb");
+    keys(e, "ggrX"); check(e, "r", "X\na\nb");
+    keys(e, "G/a"); key(e, Qt::Key_Return); keys(e, "x"); check(e, "/suche", "X\n\nb");
+    keys(e, "u");
+
+    // Screenshot mit Mathe-Darstellung
+    e.setText("Mathe-Notizen\n3/4 + 1/2 = 5/4\n(a+b)/(c-d) = x^2\n√(x+1) + ∛27 + √[5](32)\nx^(n-1) · 2^10 = 1024\na = 10\nb = a/4 + √2\n\n2x+4=10 | -4\n2x=6 | :2\nx=3");
+    keys(e, "G");
+    QApplication::processEvents();
+    e.grab().save("build/screenshot.png");
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;
 }

@@ -1,153 +1,1192 @@
 #include "editor.h"
-#include "mathengine.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QPainter>
-#include <QTextBlock>
+#include <QWheelEvent>
 
-Editor::Editor(QWidget *parent) : QPlainTextEdit(parent) {
-    QFont f("monospace");
-    f.setStyleHint(QFont::Monospace);
-    f.setPointSize(13);
-    setFont(f);
-    setTabStopDistance(QFontMetricsF(f).horizontalAdvance(' ') * 4);
-    setLineWrapMode(QPlainTextEdit::WidgetWidth);
+namespace {
+const QColor BG("#1e1f24"), FG("#d7dae0"), GUTTER("#5c6370"), GUTTER_CUR("#e5c07b"),
+    CURLINE("#25272e"), SEL("#3e4a5e"), CURSOR("#e6e6e6"), STATUS_BG("#2a2d34"),
+    MATH_FG("#e2e6ee"), ERR("#e06c75"), HINT("#7f8794");
 
-    connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] {
-        if (pendingBlock >= 0 && textCursor().blockNumber() != pendingBlock) {
-            pendingBlock = -1;
-            pendingLine.clear();
+QColor modeColor(Editor::Mode m) {
+    switch (m) {
+    case Editor::Insert: return QColor("#98c379");
+    case Editor::Visual: case Editor::VisualLine: return QColor("#c678dd");
+    case Editor::Command: case Editor::Search: return QColor("#e5c07b");
+    default: return QColor("#61afef");
+    }
+}
+
+QString modeName(Editor::Mode m) {
+    switch (m) {
+    case Editor::Insert: return "EINFÜGEN";
+    case Editor::Visual: return "VISUELL";
+    case Editor::VisualLine: return "V-ZEILE";
+    case Editor::Command: return "BEFEHL";
+    case Editor::Search: return "SUCHE";
+    default: return "NORMAL";
+    }
+}
+
+int charClass(QChar c) {
+    if (c.isSpace()) return 0;
+    if (c.isLetterOrNumber() || c == '_') return 1;
+    return 2;
+}
+
+QString leadingWs(const QString &s) {
+    int i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+    return s.left(i);
+}
+} // namespace
+
+Editor::Editor(QWidget *parent) : QWidget(parent) {
+    fnt = QFont("DejaVu Sans");
+    fnt.setPointSizeF(14);
+    setFocusPolicy(Qt::StrongFocus);
+    setAttribute(Qt::WA_InputMethodEnabled);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setCursor(Qt::IBeamCursor);
+}
+
+// ================= Inhalt =================
+
+void Editor::setText(const QString &t) {
+    QString s = t;
+    s.remove('\r');
+    lines = s.split('\n');
+    if (lines.size() > 1 && lines.last().isEmpty()) lines.removeLast();
+    row = col = 0;
+    topLine = 0;
+    hOffset = 0;
+    undoStack.clear();
+    redoStack.clear();
+    pendingRow = -1;
+    layoutCache.clear();
+    setMode(Normal);
+    setModified(false);
+    update();
+}
+
+void Editor::setModified(bool m) {
+    if (modified == m) return;
+    modified = m;
+    emit modifiedChanged(m);
+    update();
+}
+
+void Editor::modify() {
+    if (mode_ == Insert) {
+        if (!insertDirty) {
+            undoStack.push_back(insertStart);
+            insertDirty = true;
         }
-        viewport()->update();
-    });
-    connect(this, &QPlainTextEdit::textChanged, this, [this] {
-        dismissed = false;
-        viewport()->update();
-    });
+    } else {
+        undoStack.push_back({lines, row, col});
+    }
+    if (undoStack.size() > 1000) undoStack.erase(undoStack.begin());
+    redoStack.clear();
+    dismissed = false;
+    setModified(true);
+}
+
+void Editor::undo() {
+    if (undoStack.empty()) { message("Nichts rückgängig zu machen"); return; }
+    redoStack.push_back({lines, row, col});
+    Snapshot s = undoStack.back();
+    undoStack.pop_back();
+    lines = s.lines;
+    row = s.row;
+    col = s.col;
+    setModified(true);
+    clampCursor();
+}
+
+void Editor::redo() {
+    if (redoStack.empty()) { message("Nichts wiederherzustellen"); return; }
+    undoStack.push_back({lines, row, col});
+    Snapshot s = redoStack.back();
+    redoStack.pop_back();
+    lines = s.lines;
+    row = s.row;
+    col = s.col;
+    setModified(true);
+    clampCursor();
+}
+
+void Editor::setMode(Mode m) {
+    if (mode_ == Insert && m != Insert) {
+        insertDirty = false;
+        pendingRow = -1;
+    }
+    if (m == Insert && mode_ != Insert) {
+        insertStart = {lines, row, col};
+        insertDirty = false;
+    }
+    if ((m == Visual || m == VisualLine) && mode_ != Visual && mode_ != VisualLine) anchor = {row, col};
+    mode_ = m;
+    pending.clear();
+    count = 0;
+    clampCursor();
+    update();
+}
+
+void Editor::clampCursor() {
+    if (lines.isEmpty()) lines << QString();
+    row = std::clamp(row, 0, int(lines.size()) - 1);
+    int len = lines[row].size();
+    int maxc = (mode_ == Insert || mode_ == Command || mode_ == Search) ? len : std::max(0, len - 1);
+    col = std::clamp(col, 0, maxc);
+}
+
+void Editor::insertText(const QString &t) {
+    QStringList parts = t.split('\n');
+    QString tail = lines[row].mid(col);
+    lines[row] = lines[row].left(col) + parts[0];
+    for (int k = 1; k < parts.size(); ++k) {
+        lines.insert(row + 1, parts[k]);
+        ++row;
+    }
+    col = lines[row].size();
+    lines[row] += tail;
+}
+
+QString Editor::rangeText(Pos a, Pos b) const {
+    if (a.r == b.r) return lines[a.r].mid(a.c, b.c - a.c);
+    QString s = lines[a.r].mid(a.c);
+    for (int r = a.r + 1; r < b.r; ++r) s += "\n" + lines[r];
+    s += "\n" + lines[b.r].left(b.c);
+    return s;
+}
+
+void Editor::removeRange(Pos a, Pos b) {
+    lines[a.r] = lines[a.r].left(a.c) + lines[b.r].mid(b.c);
+    for (int r = b.r; r > a.r; --r) lines.removeAt(r);
+    row = a.r;
+    col = a.c;
+}
+
+void Editor::yank(const QString &t, bool linewise) {
+    reg = t;
+    regLinewise = linewise;
+    QGuiApplication::clipboard()->setText(linewise ? t + "\n" : t);
+}
+
+void Editor::paste(bool before) {
+    if (reg.isEmpty() && !regLinewise) { message("Zwischenablage ist leer"); return; }
+    int n = std::max(1, count);
+    modify();
+    if (regLinewise) {
+        QStringList ins;
+        for (int k = 0; k < n; ++k) ins += reg.split('\n');
+        int at = before ? row : row + 1;
+        for (int k = 0; k < ins.size(); ++k) lines.insert(at + k, ins[k]);
+        row = at;
+        col = firstNonBlank(row);
+    } else {
+        QString t;
+        for (int k = 0; k < n; ++k) t += reg;
+        if (!before && !lines[row].isEmpty()) col = std::min(int(lines[row].size()), col + 1);
+        insertText(t);
+        col = std::max(0, col - 1);
+    }
+    clampCursor();
+}
+
+void Editor::deleteLines(int r1, int r2, bool toReg) {
+    QStringList cut = lines.mid(r1, r2 - r1 + 1);
+    if (toReg) yank(cut.join('\n'), true);
+    for (int r = r2; r >= r1; --r) lines.removeAt(r);
+    if (lines.isEmpty()) lines << QString();
+    row = std::min(r1, int(lines.size()) - 1);
+    col = firstNonBlank(row);
+}
+
+void Editor::applyOperator(QChar op, const Motion &m) {
+    if (!m.ok) return;
+    Pos cur{row, col};
+    if (m.linewise) {
+        int r1 = std::min(cur.r, m.to.r), r2 = std::max(cur.r, m.to.r);
+        if (op == 'y') {
+            yank(lines.mid(r1, r2 - r1 + 1).join('\n'), true);
+            row = r1;
+            message(QString("%1 Zeile(n) kopiert").arg(r2 - r1 + 1));
+        } else if (op == 'd') {
+            modify();
+            deleteLines(r1, r2, true);
+        } else if (op == 'c') {
+            modify();
+            QString ind = leadingWs(lines[r1]);
+            yank(lines.mid(r1, r2 - r1 + 1).join('\n'), true);
+            for (int r = r2; r > r1; --r) lines.removeAt(r);
+            lines[r1] = ind;
+            row = r1;
+            col = ind.size();
+            setMode(Insert);
+            insertDirty = true;
+        }
+        clampCursor();
+        return;
+    }
+    Pos a = cur, b = m.to;
+    if (b < a) std::swap(a, b);
+    if (m.inclusive) b.c = std::min(int(lines[b.r].size()), b.c + 1);
+    if (a == b && op != 'c') return;
+    QString t = rangeText(a, b);
+    if (op == 'y') {
+        yank(t, false);
+        row = a.r;
+        col = a.c;
+    } else {
+        modify();
+        yank(t, false);
+        removeRange(a, b);
+        if (op == 'c') {
+            setMode(Insert);
+            insertDirty = true;
+            col = a.c;
+        }
+    }
+    clampCursor();
+}
+
+void Editor::joinLines(int n) {
+    for (int k = 0; k < std::max(1, n - 1); ++k) {
+        if (row + 1 >= lines.size()) break;
+        QString cur = lines[row];
+        while (cur.endsWith(' ')) cur.chop(1);
+        QString next = lines[row + 1].trimmed();
+        col = cur.size();
+        lines[row] = cur + ((cur.isEmpty() || next.isEmpty()) ? "" : " ") + next;
+        lines.removeAt(row + 1);
+    }
+    clampCursor();
+}
+
+// ================= Bewegung =================
+
+int Editor::firstNonBlank(int r) const {
+    const QString &s = lines[r];
+    int i = 0;
+    while (i < s.size() && s[i].isSpace()) ++i;
+    return std::min(i, std::max(0, int(s.size()) - 1));
+}
+
+Editor::Pos Editor::wordForward(Pos p, bool toEnd) const {
+    auto cls = [&](Pos q) { return q.c >= lines[q.r].size() ? 0 : charClass(lines[q.r][q.c]); };
+    auto adv = [&](Pos &q) {
+        if (q.c < lines[q.r].size()) { ++q.c; return true; }
+        if (q.r + 1 < lines.size()) { ++q.r; q.c = 0; return true; }
+        return false;
+    };
+    Pos start = p;
+    if (toEnd) {
+        if (!adv(p)) return p;
+        while (cls(p) == 0) if (!adv(p)) return start;
+        int k = cls(p);
+        for (;;) {
+            Pos q = p;
+            if (!adv(q) || cls(q) != k) break;
+            p = q;
+        }
+        return p;
+    }
+    int k = cls(p);
+    if (k != 0)
+        while (cls(p) == k) if (!adv(p)) return p;
+    while (cls(p) == 0) {
+        if (lines[p.r].isEmpty() && p.r != start.r) break;
+        if (!adv(p)) break;
+    }
+    return p;
+}
+
+Editor::Pos Editor::wordBackward(Pos p) const {
+    auto cls = [&](Pos q) { return q.c >= lines[q.r].size() ? 0 : charClass(lines[q.r][q.c]); };
+    auto ret = [&](Pos &q) {
+        if (q.c > 0) { --q.c; return true; }
+        if (q.r > 0) { --q.r; q.c = lines[q.r].size(); return true; }
+        return false;
+    };
+    if (!ret(p)) return p;
+    while (cls(p) == 0) {
+        if (lines[p.r].isEmpty()) return p;
+        if (!ret(p)) return p;
+    }
+    int k = cls(p);
+    for (;;) {
+        Pos q = p;
+        if (!ret(q) || cls(q) != k) break;
+        p = q;
+    }
+    return p;
+}
+
+bool Editor::innerWord(Pos &a, Pos &b) const {
+    const QString &s = lines[row];
+    if (s.isEmpty()) return false;
+    int k = charClass(s[col]);
+    int l = col, r = col;
+    while (l > 0 && charClass(s[l - 1]) == k) --l;
+    while (r < s.size() && charClass(s[r]) == k) ++r;
+    a = {row, l};
+    b = {row, r};
+    return true;
+}
+
+Editor::Motion Editor::motion(const QString &k, int n) {
+    Motion m;
+    m.ok = true;
+    Pos p{row, col};
+    int last = lines.size() - 1;
+    if (k == "h") p.c = std::max(0, col - n);
+    else if (k == "l" || k == " ") p.c = std::min(int(lines[row].size()), col + n);
+    else if (k == "j") { p.r = std::min(last, row + n); m.linewise = true; }
+    else if (k == "k") { p.r = std::max(0, row - n); m.linewise = true; }
+    else if (k == "w") { for (int i = 0; i < n; ++i) p = wordForward(p, false); }
+    else if (k == "e") { for (int i = 0; i < n; ++i) p = wordForward(p, true); m.inclusive = true; }
+    else if (k == "b") { for (int i = 0; i < n; ++i) p = wordBackward(p); }
+    else if (k == "0") p.c = 0;
+    else if (k == "^") p.c = firstNonBlank(row);
+    else if (k == "$") {
+        p.r = std::min(last, row + n - 1);
+        p.c = std::max(0, int(lines[p.r].size()) - 1);
+        m.inclusive = !lines[p.r].isEmpty();
+    } else if (k == "G" || k == "gg") {
+        p.r = count ? std::clamp(count - 1, 0, last) : (k == "G" ? last : 0);
+        p.c = firstNonBlank(p.r);
+        m.linewise = true;
+    } else if (k == "}") {
+        int r = row;
+        for (int i = 0; i < n; ++i) {
+            ++r;
+            while (r < last && !lines[r].trimmed().isEmpty()) ++r;
+        }
+        p = {std::min(r, last), 0};
+        if (p.r == last) p.c = lines[last].size();
+    } else if (k == "{") {
+        int r = row;
+        for (int i = 0; i < n; ++i) {
+            --r;
+            while (r > 0 && !lines[r].trimmed().isEmpty()) --r;
+        }
+        p = {std::max(r, 0), 0};
+    } else {
+        m.ok = false;
+    }
+    m.to = p;
+    return m;
+}
+
+void Editor::search(bool forward, bool skipCurrent) {
+    if (lastSearch.isEmpty()) { message("Kein Suchbegriff (/ zum Suchen)"); return; }
+    int n = lines.size();
+    for (int step = 0; step <= n; ++step) {
+        int r = forward ? (row + step) % n : ((row - step) % n + n) % n;
+        int idx;
+        if (forward) {
+            int from = step == 0 ? col + (skipCurrent ? 1 : 0) : 0;
+            idx = lines[r].indexOf(lastSearch, from, Qt::CaseInsensitive);
+        } else {
+            int from = step == 0 ? col - 1 : -1;
+            idx = (step == 0 && from < 0) ? -1 : lines[r].lastIndexOf(lastSearch, from, Qt::CaseInsensitive);
+        }
+        if (idx >= 0) {
+            if ((forward && (r < row || (r == row && idx <= col && step > 0))) ||
+                (!forward && (r > row)))
+                message("Suche am Ende, von vorn begonnen");
+            row = r;
+            col = idx;
+            clampCursor();
+            return;
+        }
+    }
+    message("Nicht gefunden: " + lastSearch, true);
+}
+
+// ================= Tasten =================
+
+void Editor::keyPressEvent(QKeyEvent *e) {
+    if (mode_ != Command && mode_ != Search && pending.isEmpty()) msg.clear();
+    bool ctrl = e->modifiers() & Qt::ControlModifier;
+    if (e->key() == Qt::Key_F1) { if (onHelp) onHelp(); return; }
+    if (e->key() == Qt::Key_F2) { toggleRaw(); return; }
+    if (ctrl && e->key() == Qt::Key_K) { if (onCharMenu) onCharMenu(); return; }
+    if (ctrl && e->key() == Qt::Key_S) { if (onSave) onSave({}); update(); return; }
+
+    switch (mode_) {
+    case Normal: keyNormal(e); break;
+    case Insert: keyInsert(e); break;
+    case Visual: case VisualLine: keyVisual(e); break;
+    case Command: case Search: keyCmdline(e); break;
+    }
+    ensureVisible();
+    update();
+}
+
+static QString keyName(QKeyEvent *e) {
+    switch (e->key()) {
+    case Qt::Key_Left: return "h";
+    case Qt::Key_Right: return "l";
+    case Qt::Key_Up: return "k";
+    case Qt::Key_Down: return "j";
+    case Qt::Key_Home: return "0";
+    case Qt::Key_End: return "$";
+    case Qt::Key_Backspace: return "h";
+    case Qt::Key_Return: case Qt::Key_Enter: return "\n";
+    default: return e->text();
+    }
+}
+
+void Editor::keyNormal(QKeyEvent *e) {
+    bool ctrl = e->modifiers() & Qt::ControlModifier;
+    if (e->key() == Qt::Key_Escape) { pending.clear(); count = 0; return; }
+    if (ctrl) {
+        int half = std::max(1, int(textHeight() / (QFontMetricsF(fnt).height() * 1.4) / 2));
+        switch (e->key()) {
+        case Qt::Key_R: redo(); break;
+        case Qt::Key_D: row = std::min(int(lines.size()) - 1, row + half); topLine += half; break;
+        case Qt::Key_U: row = std::max(0, row - half); topLine = std::max(0, topLine - half); break;
+        default: break;
+        }
+        clampCursor();
+        topLine = std::clamp(topLine, 0, std::max(0, int(lines.size()) - 1));
+        return;
+    }
+    QString k = keyName(e);
+    if (k.isEmpty()) return;
+
+    if (pending == "r") {
+        pending.clear();
+        if (k == "\n" || !k[0].isPrint() || lines[row].isEmpty()) return;
+        int n = std::max(1, count);
+        count = 0;
+        if (col + n > lines[row].size()) return;
+        modify();
+        lines[row].replace(col, n, k.repeated(n));
+        col += n - 1;
+        return;
+    }
+    if (pending == "z") {
+        pending.clear();
+        if (k == "z") {
+            // Zeile mittig
+            double h = textHeight() / 2, acc = 0;
+            int t = row;
+            while (t > 0 && acc + lineHeight(t - 1) < h) acc += lineHeight(--t);
+            topLine = t;
+        }
+        return;
+    }
+    if (k.size() == 1 && k[0].isDigit() && (k != "0" || count > 0)) {
+        count = std::min(count * 10 + k[0].digitValue(), 99999);
+        return;
+    }
+    int n = std::max(1, count);
+
+    if (!pending.isEmpty() && QString("dcy").contains(pending[0])) {
+        QChar op = pending[0];
+        Motion m;
+        if (pending.size() == 1 && k == QString(op)) {
+            m.ok = true;
+            m.linewise = true;
+            m.to = {std::min(int(lines.size()) - 1, row + n - 1), 0};
+        } else if (pending.size() == 1 && (k == "i" || k == "g")) {
+            pending += k;
+            return;
+        } else if (pending.endsWith("i")) {
+            Pos a, b;
+            if (k == "w" && innerWord(a, b)) {
+                row = a.r;
+                col = a.c;
+                m.ok = true;
+                m.to = b;
+            }
+        } else if (pending.endsWith("g")) {
+            if (k == "g") m = motion("gg", n);
+        } else {
+            QString mk = k;
+            if (op == 'c' && mk == "w" && !lines[row].isEmpty() && charClass(lines[row][col]) != 0) mk = "e";
+            m = motion(mk, n);
+            if (mk == "w" && m.to.r > row) m.to = {row, int(lines[row].size())};
+        }
+        pending.clear();
+        count = 0;
+        applyOperator(op, m);
+        return;
+    }
+    if (pending == "g") {
+        pending.clear();
+        if (k == "g") {
+            Motion m = motion("gg", n);
+            row = m.to.r;
+            col = m.to.c;
+        }
+        count = 0;
+        return;
+    }
+
+    // Bewegungen
+    if (k == "\n") { row = std::min(int(lines.size()) - 1, row + n); col = firstNonBlank(row); count = 0; return; }
+    Motion m = motion(k, n);
+    if (m.ok) {
+        row = m.to.r;
+        col = m.to.c;
+        count = 0;
+        clampCursor();
+        return;
+    }
+
+    int len = lines[row].size();
+    QChar c = k[0];
+    if (k.size() != 1) { count = 0; return; }
+    switch (c.unicode()) {
+    case 'i': setMode(Insert); break;
+    case 'a': col = std::min(len, col + (len ? 1 : 0)); setMode(Insert); col = std::min(len, col); break;
+    case 'I': col = firstNonBlank(row); setMode(Insert); break;
+    case 'A': setMode(Insert); col = len; break;
+    case 'o': case 'O': {
+        setMode(Insert);
+        modify();
+        QString ind = leadingWs(lines[row]);
+        if (c == 'o') ++row;
+        lines.insert(row, ind);
+        col = ind.size();
+        break;
+    }
+    case 'x': case 'X': {
+        if (!len) break;
+        modify();
+        int a = c == 'x' ? col : std::max(0, col - n);
+        int b = c == 'x' ? std::min(len, col + n) : col;
+        if (a == b) { undoStack.pop_back(); break; }
+        yank(lines[row].mid(a, b - a), false);
+        lines[row].remove(a, b - a);
+        col = a;
+        clampCursor();
+        break;
+    }
+    case 'D': applyOperator('d', motion("$", n)); break;
+    case 'C': applyOperator('c', motion("$", n)); break;
+    case 's': applyOperator('c', motion("l", n)); break;
+    case 'S': { Motion lm; lm.ok = lm.linewise = true; lm.to = {std::min(int(lines.size()) - 1, row + n - 1), 0}; applyOperator('c', lm); break; }
+    case 'Y': { Motion lm; lm.ok = lm.linewise = true; lm.to = {std::min(int(lines.size()) - 1, row + n - 1), 0}; applyOperator('y', lm); break; }
+    case 'd': case 'c': case 'y': case 'g': case 'r': case 'z':
+        pending = c;
+        return; // count behalten
+    case 'p': paste(false); break;
+    case 'P': paste(true); break;
+    case 'u': undo(); break;
+    case 'J': modify(); joinLines(std::max(2, n)); break;
+    case '~': {
+        if (!len) break;
+        modify();
+        for (int i = 0; i < n && col < len; ++i, ++col) {
+            QChar ch = lines[row][col];
+            lines[row][col] = ch.isUpper() ? ch.toLower() : ch.toUpper();
+        }
+        clampCursor();
+        break;
+    }
+    case 'v': setMode(Visual); break;
+    case 'V': setMode(VisualLine); break;
+    case ':': setMode(Command); cmdline.clear(); cmdHistPos = -1; break;
+    case '/': setMode(Search); cmdline.clear(); break;
+    case 'n': for (int i = 0; i < n; ++i) search(true); break;
+    case 'N': for (int i = 0; i < n; ++i) search(false); break;
+    default: break;
+    }
+    count = 0;
+}
+
+void Editor::keyVisual(QKeyEvent *e) {
+    QString k = keyName(e);
+    if (e->key() == Qt::Key_Escape || (k == "v" && mode_ == Visual) || (k == "V" && mode_ == VisualLine)) {
+        setMode(Normal);
+        return;
+    }
+    if (k == "v") { mode_ = Visual; return; }
+    if (k == "V") { mode_ = VisualLine; return; }
+    if (k.size() == 1 && k[0].isDigit() && (k != "0" || count > 0)) {
+        count = std::min(count * 10 + k[0].digitValue(), 99999);
+        return;
+    }
+    int n = std::max(1, count);
+    if (pending == "g") {
+        pending.clear();
+        if (k == "g") { Motion m = motion("gg", n); row = m.to.r; col = m.to.c; }
+        count = 0;
+        return;
+    }
+    if (k == "g") { pending = "g"; return; }
+    if (k == "o") { std::swap(anchor.r, row); std::swap(anchor.c, col); return; }
+    Motion m = motion(k, n);
+    if (m.ok) {
+        row = m.to.r;
+        col = m.to.c;
+        count = 0;
+        clampCursor();
+        return;
+    }
+    if (k == "d" || k == "x" || k == "y" || k == "c" || k == "s" || k == "J") {
+        Pos a = anchor, b{row, col};
+        if (b < a) std::swap(a, b);
+        bool linewise = mode_ == VisualLine;
+        setMode(Normal);
+        if (k == "J") {
+            row = a.r;
+            modify();
+            joinLines(std::max(2, b.r - a.r + 1));
+            return;
+        }
+        row = a.r;
+        col = linewise ? 0 : a.c;
+        Motion vm;
+        vm.ok = true;
+        vm.linewise = linewise;
+        vm.inclusive = !linewise;
+        vm.to = b;
+        if (!linewise && b.c >= lines[b.r].size()) { vm.inclusive = false; vm.to.c = lines[b.r].size(); }
+        QChar op = (k == "x") ? 'd' : (k == "s") ? 'c' : k[0];
+        applyOperator(op, vm);
+        return;
+    }
+    count = 0;
+}
+
+void Editor::keyInsert(QKeyEvent *e) {
+    bool ctrl = e->modifiers() & Qt::ControlModifier;
+    int len = lines[row].size();
+    if (e->key() == Qt::Key_Escape || (ctrl && e->key() == Qt::Key_BracketLeft)) {
+        setMode(Normal);
+        col = std::max(0, col - 1);
+        clampCursor();
+        return;
+    }
+    if (ctrl) {
+        if (e->key() == Qt::Key_W && col > 0) {
+            modify();
+            Pos p = wordBackward({row, col});
+            int a = p.r == row ? p.c : 0;
+            lines[row].remove(a, col - a);
+            col = a;
+        } else if (e->key() == Qt::Key_U && col > 0) {
+            modify();
+            lines[row].remove(0, col);
+            col = 0;
+        }
+        return;
+    }
+    switch (e->key()) {
+    case Qt::Key_Tab: {
+        QString g = ghost();
+        modify();
+        if (!g.isEmpty()) {
+            insertText(g);
+            pendingRow = -1;
+        } else {
+            insertText("    ");
+        }
+        return;
+    }
+    case Qt::Key_Backtab: return;
+    case Qt::Key_Return: case Qt::Key_Enter: {
+        if (handleMathEnter()) return;
+        modify();
+        QString ind = leadingWs(lines[row]);
+        insertText("\n" + ind);
+        return;
+    }
+    case Qt::Key_Backspace:
+        if (col > 0) {
+            modify();
+            lines[row].remove(col - 1, 1);
+            --col;
+        } else if (row > 0) {
+            modify();
+            col = lines[row - 1].size();
+            lines[row - 1] += lines[row];
+            lines.removeAt(row);
+            --row;
+        }
+        return;
+    case Qt::Key_Delete:
+        if (col < len) { modify(); lines[row].remove(col, 1); }
+        else if (row + 1 < lines.size()) { modify(); lines[row] += lines[row + 1]; lines.removeAt(row + 1); }
+        return;
+    case Qt::Key_Left: col = std::max(0, col - 1); return;
+    case Qt::Key_Right: col = std::min(len, col + 1); return;
+    case Qt::Key_Up: if (row > 0) { --row; clampCursor(); } return;
+    case Qt::Key_Down: if (row + 1 < lines.size()) { ++row; clampCursor(); } return;
+    case Qt::Key_Home: col = 0; return;
+    case Qt::Key_End: col = len; return;
+    default: break;
+    }
+    QString t = e->text();
+    if (!t.isEmpty() && t[0].isPrint() && !(e->modifiers() & Qt::AltModifier)) {
+        modify();
+        insertText(t);
+    }
+}
+
+void Editor::keyCmdline(QKeyEvent *e) {
+    switch (e->key()) {
+    case Qt::Key_Escape: setMode(Normal); return;
+    case Qt::Key_Return: case Qt::Key_Enter: {
+        QString c = cmdline;
+        Mode was = mode_;
+        setMode(Normal);
+        if (was == Search) {
+            if (!c.isEmpty()) lastSearch = c;
+            search(true);
+        } else {
+            runCommand(c);
+        }
+        return;
+    }
+    case Qt::Key_Backspace:
+        if (cmdline.isEmpty()) setMode(Normal);
+        else cmdline.chop(1);
+        return;
+    case Qt::Key_Up: case Qt::Key_Down:
+        if (mode_ == Command && !cmdHistory.isEmpty()) {
+            if (cmdHistPos < 0) cmdHistPos = cmdHistory.size();
+            cmdHistPos = std::clamp(cmdHistPos + (e->key() == Qt::Key_Up ? -1 : 1), 0, int(cmdHistory.size()));
+            cmdline = cmdHistPos < cmdHistory.size() ? cmdHistory[cmdHistPos] : QString();
+        }
+        return;
+    default: break;
+    }
+    QString t = e->text();
+    if (!t.isEmpty() && t[0].isPrint()) cmdline += t;
+}
+
+void Editor::runCommand(const QString &raw) {
+    QString c = raw.trimmed();
+    if (c.isEmpty()) return;
+    cmdHistory.removeAll(c);
+    cmdHistory << c;
+    bool isNum = false;
+    int line = c.toInt(&isNum);
+    if (isNum) {
+        row = std::clamp(line - 1, 0, int(lines.size()) - 1);
+        col = firstNonBlank(row);
+        return;
+    }
+    if (c == "$") { row = lines.size() - 1; col = firstNonBlank(row); return; }
+    int sp = c.indexOf(' ');
+    QString cmd = sp < 0 ? c : c.left(sp);
+    QString arg = sp < 0 ? QString() : c.mid(sp + 1).trimmed();
+
+    if (cmd == "w") { if (onSave) onSave(arg); }
+    else if (cmd == "wq" || cmd == "x") {
+        if (cmd == "x" && !modified) { if (onQuit) onQuit(false); }
+        else if (onSave && onSave(arg) && onQuit) onQuit(false);
+    }
+    else if (cmd == "q") {
+        if (modified) message("Ungespeicherte Änderungen – :w speichert, :q! verwirft", true);
+        else if (onQuit) onQuit(false);
+    }
+    else if (cmd == "q!") { if (onQuit) onQuit(true); }
+    else if (cmd == "e" || cmd == "e!") { if (onOpen) onOpen(arg, cmd == "e!"); }
+    else if (cmd == "neu" || cmd == "enew" || cmd == "new" || cmd == "neu!" || cmd == "enew!") {
+        if (onNew) onNew(cmd.endsWith('!'));
+    }
+    else if (cmd == "h" || cmd == "help" || cmd == "hilfe") { if (onHelp) onHelp(); }
+    else if (cmd == "raw" || cmd == "roh") toggleRaw();
+    else if (cmd == "zeichen" || cmd == "z") { if (onCharMenu) onCharMenu(); }
+    else if (cmd == "vars" || cmd == "variablen") {
+        math::Defs d = defsBefore(lines.size());
+        QStringList parts;
+        for (auto &[k, v] : d)
+            parts << QString(k) + "=" + (v.exact ? math::formatNumber(v.r, {}) : math::formatApprox(v.d, {}));
+        message(parts.isEmpty() ? "Keine Variablen definiert (z.B. a=10)" : parts.join("   "));
+    }
+    else message("Unbekannter Befehl: " + cmd + "   (F1 zeigt alle Befehle)", true);
+}
+
+void Editor::inputMethodEvent(QInputMethodEvent *e) {
+    QString t = e->commitString();
+    if (!t.isEmpty()) {
+        if (mode_ == Insert) { modify(); insertText(t); }
+        else if (mode_ == Command || mode_ == Search) cmdline += t;
+        ensureVisible();
+        update();
+    }
+    e->accept();
+}
+
+QVariant Editor::inputMethodQuery(Qt::InputMethodQuery q) const {
+    if (q == Qt::ImEnabled) return mode_ == Insert || mode_ == Command || mode_ == Search;
+    if (q == Qt::ImCursorRectangle) {
+        QFontMetricsF fm(fnt);
+        return QRect(int(gutterWidth() + 8 + xOfCol(row, col) - hOffset), 0, 2, int(fm.height()));
+    }
+    return QWidget::inputMethodQuery(q);
+}
+
+void Editor::insertSnippet(const QString &t, int back) {
+    if (mode_ == Command || mode_ == Search) { cmdline += t; update(); return; }
+    if (mode_ != Insert) setMode(Insert);
+    modify();
+    insertText(t);
+    col = std::max(0, col - back);
+    ensureVisible();
+    update();
+    setFocus();
+}
+
+void Editor::message(const QString &m, bool error) {
+    msg = m;
+    msgError = error;
+    update();
+}
+
+void Editor::zoom(int delta) {
+    fnt.setPointSizeF(std::clamp(fnt.pointSizeF() + delta, 8.0, 48.0));
+    layoutCache.clear();
+    ensureVisible();
+    update();
+}
+
+void Editor::toggleRaw() {
+    rawAll = !rawAll;
+    message(rawAll ? "Rohtext-Ansicht (F2 schaltet zurück)" : "Mathe-Ansicht");
+    update();
+}
+
+// ================= Mathe =================
+
+math::Defs Editor::defsBefore(int r) const {
+    math::Defs d;
+    for (int i = 0; i < std::min(r, int(lines.size())); ++i)
+        if (auto def = math::definition(lines[i], d)) d[def->first] = def->second;
+    return d;
 }
 
 QString Editor::liveSuggestion() const {
-    QString line = textCursor().block().text();
+    const QString &line = lines[row];
     QString t = line;
     while (t.endsWith(' ')) t.chop(1);
-    if (!t.endsWith('=')) return {};
+    if (!t.endsWith('=') || t.contains('|')) return {};
     t.chop(1);
-    // nur nach einem Strich rechnen, nicht über Umformungen hinweg
-    int bar = t.lastIndexOf('|');
-    if (bar >= 0) return {};
-    int prev = t.lastIndexOf('=');
-    QString expr = t.mid(prev + 1);
+    QString expr = t.mid(t.lastIndexOf('=') + 1);
     auto st = math::detectStyle(expr);
-    auto r = math::evaluate(expr, st);
+    auto r = math::evaluate(expr, defsBefore(row), st);
     if (!r) return {};
     bool needSpace = st.spaced && !line.endsWith(' ');
     return (needSpace ? " " : "") + *r;
 }
 
 QString Editor::ghost() const {
-    if (dismissed) return {};
-    QTextCursor c = textCursor();
-    if (c.hasSelection() || !c.atBlockEnd()) return {};
-    QString line = c.block().text();
-    if (pendingBlock == c.blockNumber() && pendingLine.startsWith(line) && pendingLine != line)
+    if (mode_ != Insert || dismissed) return {};
+    const QString &line = lines[row];
+    if (col != line.size()) return {};
+    if (pendingRow == row && pendingLine.startsWith(line) && pendingLine != line)
         return pendingLine.mid(line.size());
     return liveSuggestion();
 }
 
-QString Editor::findEquation(int blockNumber, const QString &lineBeforePipe) const {
-    if (lineBeforePipe.contains('=')) return lineBeforePipe.trimmed();
-    // sonst: letzte Gleichung weiter oben
-    for (QTextBlock b = document()->findBlockByNumber(blockNumber - 1); b.isValid(); b = b.previous()) {
-        QString t = b.text();
+QString Editor::findEquation(int r, const QString &beforePipe) const {
+    if (beforePipe.contains('=')) return beforePipe.trimmed();
+    for (int i = r - 1; i >= 0; --i) {
+        QString t = lines[i];
         int bar = t.indexOf('|');
         if (bar >= 0) t = t.left(bar);
         t = t.trimmed();
         while (t.endsWith('=')) { t.chop(1); t = t.trimmed(); }
         if (t.contains('=')) return t;
-        if (!t.isEmpty()) break; // anderer Text dazwischen: nicht weitersuchen
+        if (!t.isEmpty()) break;
     }
     return {};
 }
 
-bool Editor::handleEnter() {
-    QTextCursor c = textCursor();
-    if (c.hasSelection()) return false;
-    QTextBlock block = c.block();
-    QString line = block.text();
-
-    // Umformung: "a+b=7 | -b" oder "| -b" unter einer Gleichung
+bool Editor::handleMathEnter() {
+    const QString line = lines[row];
     int bar = line.indexOf('|');
+    QString suggestion;
     if (bar >= 0) {
-        QString eq = findEquation(block.blockNumber(), line.left(bar));
-        QString op = line.mid(bar + 1);
-        if (eq.isEmpty()) {
-            emit hint("Keine Gleichung für die Umformung gefunden");
-            return false;
-        }
+        // Umformung
+        QString eq = findEquation(row, line.left(bar));
+        if (eq.isEmpty()) { message("Keine Gleichung für die Umformung gefunden", true); return false; }
+        QString op = line.mid(bar + 1).trimmed();
         QString err;
         auto res = math::transform(eq, op, &err);
-        c.movePosition(QTextCursor::EndOfBlock);
-        c.insertText("\n");
-        setTextCursor(c);
-        if (res) {
-            pendingBlock = c.blockNumber();
-            pendingLine = *res;
-            emit hint("Tab: Umformung übernehmen");
-        } else {
-            emit hint(err);
-        }
-        viewport()->update();
-        return true;
-    }
-
-    // Abschreiben: "7+b=c =" + Enter kopiert die Gleichung in die nächste Zeile
-    QString t = line;
-    while (t.endsWith(' ')) t.chop(1);
-    if (t.endsWith('=') && liveSuggestion().isEmpty()) {
+        if (!res) { message(err, true); return false; }
+        suggestion = *res;
+        bool evenRoot = op.startsWith(QChar(0x221C)) ||
+                        (op.startsWith(QChar(0x221A)) && (!op.contains('[') || op.mid(op.indexOf('[') + 1).toInt() % 2 == 0));
+        message(evenRoot ? "Tab übernimmt · Achtung: gerade Wurzel – denk an ± (auch die negative Lösung)"
+                         : "Tab übernimmt die Umformung");
+    } else {
+        // Abschreiben: "7+b=c =" -> nächste Zeile schlägt "7+b=c" vor
+        QString t = line;
+        while (t.endsWith(' ')) t.chop(1);
+        if (!t.endsWith('=') || !liveSuggestion().isEmpty()) return false;
         t.chop(1);
         t = t.trimmed();
-        if (t.contains('=')) {
-            c.movePosition(QTextCursor::EndOfBlock);
-            c.insertText("\n" + t);
-            setTextCursor(c);
-            return true;
-        }
+        if (!t.contains('=')) return false;
+        suggestion = t;
+        message("Tab übernimmt die Gleichung");
     }
-    return false;
+    modify();
+    col = lines[row].size();
+    QString ind = leadingWs(line);
+    insertText("\n" + ind);
+    pendingRow = row;
+    pendingLine = ind + suggestion;
+    return true;
 }
 
-void Editor::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Tab && e->modifiers() == Qt::NoModifier) {
-        QString g = ghost();
-        if (!g.isEmpty()) {
-            textCursor().insertText(g);
-            pendingBlock = -1;
-            pendingLine.clear();
-            return;
-        }
+// ================= Zeichnen =================
+
+bool Editor::isRaw(int r) const {
+    if (rawAll || r == row || lines[r].isEmpty()) return true;
+    if (mode_ == Visual || mode_ == VisualLine) {
+        int a = std::min(anchor.r, row), b = std::max(anchor.r, row);
+        if (r >= a && r <= b) return true;
     }
-    if (e->key() == Qt::Key_Escape && !ghost().isEmpty()) {
-        dismissed = true;
-        pendingBlock = -1;
-        viewport()->update();
-        return;
-    }
-    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && e->modifiers() == Qt::NoModifier) {
-        if (handleEnter()) return;
-    }
-    QPlainTextEdit::keyPressEvent(e);
+    return !layout::isMathy(lines[r]);
 }
 
-void Editor::paintEvent(QPaintEvent *e) {
-    QPlainTextEdit::paintEvent(e);
-    QString g = ghost();
-    if (g.isEmpty()) return;
-    QRect r = cursorRect();
-    QPainter p(viewport());
-    p.setFont(font());
-    QColor col = palette().color(QPalette::Text);
-    col.setAlphaF(0.4);
-    p.setPen(col);
-    QFontMetrics fm(font());
-    p.drawText(r.left() + 1, r.top() + fm.ascent(), g);
+layout::BoxP Editor::boxFor(int r) const {
+    auto it = layoutCache.find(lines[r]);
+    if (it != layoutCache.end()) return *it;
+    if (layoutCache.size() > 4000) layoutCache.clear();
+    auto b = layout::layoutLine(lines[r], fnt);
+    layoutCache.insert(lines[r], b);
+    return b;
+}
+
+static double linePad(const QFontMetricsF &fm) { return fm.height() * 0.2; }
+
+double Editor::lineAscent(int r) const {
+    QFontMetricsF fm(fnt);
+    double a = fm.ascent();
+    if (!isRaw(r)) a = std::max(a, boxFor(r)->asc);
+    return a + linePad(fm);
+}
+
+double Editor::lineHeight(int r) const {
+    QFontMetricsF fm(fnt);
+    double d = fm.descent();
+    if (!isRaw(r)) d = std::max(d, boxFor(r)->desc);
+    return lineAscent(r) + d + linePad(fm);
+}
+
+double Editor::gutterWidth() const {
+    QFontMetricsF fm(fnt);
+    int digits = std::max(3, int(QString::number(lines.size()).size()));
+    return fm.horizontalAdvance('0') * digits * 0.8 + 18;
+}
+
+double Editor::textHeight() const {
+    QFontMetricsF fm(fnt);
+    return height() - 2 * (fm.height() + 6);
+}
+
+double Editor::xOfCol(int r, int c) const {
+    QFontMetricsF fm(fnt);
+    return fm.horizontalAdvance(lines[r].left(c));
+}
+
+int Editor::colAtX(int r, double x) const {
+    QFontMetricsF fm(fnt);
+    const QString &s = lines[r];
+    double acc = 0;
+    for (int i = 0; i < s.size(); ++i) {
+        double w = fm.horizontalAdvance(s[i]);
+        if (x < acc + w / 2) return i;
+        acc += w;
+    }
+    return s.size();
+}
+
+void Editor::ensureVisible() {
+    clampCursor();
+    double avail = textHeight();
+    if (row < topLine) topLine = row;
+    double sum = 0;
+    for (int r = topLine; r <= row; ++r) sum += lineHeight(r);
+    while (sum > avail && topLine < row) sum -= lineHeight(topLine++);
+    double cx = xOfCol(row, col);
+    double w = width() - gutterWidth() - 30;
+    if (cx - hOffset > w) hOffset = cx - w + 60;
+    if (cx < hOffset) hOffset = std::max(0.0, cx - 60);
+}
+
+void Editor::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::TextAntialiasing);
+    p.fillRect(rect(), BG);
+    QFontMetricsF fm(fnt);
+    double gw = gutterWidth();
+    double th = textHeight();
+    double x0 = gw + 8 - hOffset;
+
+    Pos selA = anchor, selB{row, col};
+    if (selB < selA) std::swap(selA, selB);
+    bool vis = mode_ == Visual || mode_ == VisualLine;
+
+    double y = 0;
+    for (int r = topLine; r < lines.size() && y < th; ++r) {
+        double h = lineHeight(r);
+        double base = y + lineAscent(r);
+        if (r == row) p.fillRect(QRectF(0, y, width(), h), CURLINE);
+
+        // Zeilennummern: aktuelle absolut, andere relativ (für 5j, 3dd …)
+        QFont gf = fnt;
+        gf.setPointSizeF(fnt.pointSizeF() * 0.8);
+        p.setFont(gf);
+        p.setPen(r == row ? GUTTER_CUR : GUTTER);
+        QString num = QString::number(r == row ? r + 1 : std::abs(r - row));
+        p.drawText(QRectF(0, base - QFontMetricsF(gf).ascent(), gw - 8, QFontMetricsF(gf).height()),
+                   Qt::AlignRight, num);
+
+        p.save();
+        p.setClipRect(QRectF(gw, y, width() - gw, h));
+        if (isRaw(r)) {
+            const QString &s = lines[r];
+            // Auswahl
+            if (vis && r >= selA.r && r <= selB.r) {
+                double sx, ex;
+                if (mode_ == VisualLine) {
+                    sx = 0;
+                    ex = std::max(fm.horizontalAdvance(s), fm.horizontalAdvance(' '));
+                } else {
+                    int a = r == selA.r ? selA.c : 0;
+                    int b = r == selB.r ? std::min(int(s.size()), selB.c + 1) : s.size();
+                    sx = xOfCol(r, a);
+                    ex = xOfCol(r, b) + (r != selB.r ? fm.horizontalAdvance(' ') : 0);
+                    if (ex <= sx) ex = sx + fm.horizontalAdvance(' ');
+                }
+                p.fillRect(QRectF(x0 + sx, y + linePad(fm) * 0.5, ex - sx, h - linePad(fm)), SEL);
+            }
+            p.setFont(fnt);
+            p.setPen(FG);
+            p.drawText(QPointF(x0, base), s);
+
+            if (r == row) {
+                double cx = x0 + xOfCol(r, col);
+                double top = base - fm.ascent(), ch = fm.height();
+                if (mode_ == Insert) {
+                    QString g = ghost();
+                    if (!g.isEmpty()) {
+                        QColor gc = FG;
+                        gc.setAlphaF(0.38);
+                        p.setPen(gc);
+                        p.drawText(QPointF(cx + 1, base), g);
+                    }
+                    p.fillRect(QRectF(cx, top, 2, ch), CURSOR);
+                } else if (mode_ != Command && mode_ != Search) {
+                    QString under = col < s.size() ? QString(s[col]) : QString(" ");
+                    double cw = std::max(fm.horizontalAdvance(under), fm.horizontalAdvance(' ') * 0.8);
+                    p.fillRect(QRectF(cx, top, cw, ch), CURSOR);
+                    p.setPen(BG);
+                    p.drawText(QPointF(cx, base), under);
+                }
+            }
+        } else {
+            p.setPen(MATH_FG);
+            boxFor(r)->draw(p, x0, base);
+        }
+        p.restore();
+        y += h;
+    }
+    // Zeilen nach Dateiende wie in Vim
+    p.setFont(fnt);
+    p.setPen(GUTTER);
+    double rh = fm.height() + 2 * linePad(fm);
+    for (; y < th; y += rh) p.drawText(QPointF(8, y + linePad(fm) + fm.ascent()), "~");
+
+    // Statuszeile
+    double sh = fm.height() + 6;
+    QRectF sr(0, th, width(), sh);
+    p.fillRect(sr, STATUS_BG);
+    QFont sf = fnt;
+    sf.setPointSizeF(fnt.pointSizeF() * 0.85);
+    sf.setBold(true);
+    p.setFont(sf);
+    QFontMetricsF sfm(sf);
+    QString mname = " " + modeName(mode_) + " ";
+    double mw = sfm.horizontalAdvance(mname) + 10;
+    p.fillRect(QRectF(0, th, mw, sh), modeColor(mode_));
+    p.setPen(BG);
+    p.drawText(QRectF(0, th, mw, sh), Qt::AlignCenter, mname);
+    sf.setBold(false);
+    p.setFont(sf);
+    p.setPen(FG);
+    QString name = (fileName.isEmpty() ? "[Unbenannt]" : fileName) + (modified ? " [+]" : "");
+    p.drawText(QRectF(mw + 10, th, width() / 2.0, sh), Qt::AlignVCenter, name);
+
+    QStringList right;
+    if (!pending.isEmpty() || count) right << (count ? QString::number(count) : QString()) + pending;
+    math::Defs d = defsBefore(row + 1);
+    QStringList vars;
+    for (auto &[k, v] : d)
+        vars << QString(k) + "=" + (v.exact ? math::formatNumber(v.r, {}) : math::formatApprox(v.d, {}));
+    if (!vars.isEmpty()) right << vars.join("  ");
+    right << QString("%1:%2").arg(row + 1).arg(col + 1);
+    p.setPen(HINT);
+    p.drawText(QRectF(width() / 2.0, th, width() / 2.0 - 10, sh), Qt::AlignVCenter | Qt::AlignRight,
+               right.join("    "));
+
+    // Befehlszeile / Meldung
+    QRectF cr(8, th + sh, width() - 16, sh);
+    p.setFont(fnt);
+    if (mode_ == Command || mode_ == Search) {
+        QString t = (mode_ == Command ? ":" : "/") + cmdline;
+        p.setPen(FG);
+        p.drawText(cr, Qt::AlignVCenter, t);
+        double cx = 8 + fm.horizontalAdvance(t);
+        p.fillRect(QRectF(cx + 1, th + sh + 3, 2, sh - 6), CURSOR);
+    } else if (!msg.isEmpty()) {
+        p.setPen(msgError ? ERR : FG);
+        p.drawText(cr, Qt::AlignVCenter, msg);
+    } else if (mode_ == Normal && lines.size() == 1 && lines[0].isEmpty()) {
+        p.setPen(HINT);
+        p.drawText(cr, Qt::AlignVCenter, "i = schreiben · Esc = Normalmodus · :w speichern · Strg+K Sonderzeichen · F1 Hilfe");
+    }
+}
+
+// ================= Maus =================
+
+void Editor::mousePressEvent(QMouseEvent *e) {
+    setFocus();
+    double y = 0, my = e->position().y();
+    if (my >= textHeight()) return;
+    if (mode_ == Command || mode_ == Search || mode_ == Visual || mode_ == VisualLine) setMode(Normal);
+    int target = lines.size() - 1;
+    for (int r = topLine; r < lines.size(); ++r) {
+        double h = lineHeight(r);
+        if (my < y + h) { target = r; break; }
+        y += h;
+    }
+    row = target;
+    col = colAtX(row, e->position().x() - (gutterWidth() + 8 - hOffset));
+    clampCursor();
+    ensureVisible();
+    update();
+}
+
+void Editor::wheelEvent(QWheelEvent *e) {
+    int steps = e->angleDelta().y() / 40;
+    topLine = std::clamp(topLine - steps, 0, std::max(0, int(lines.size()) - 1));
+    // Cursor im Bild halten
+    if (row < topLine) row = topLine;
+    double sum = 0;
+    int r = topLine;
+    for (; r < lines.size(); ++r) {
+        sum += lineHeight(r);
+        if (sum > textHeight()) break;
+    }
+    if (row >= r && r > topLine) row = r - 1;
+    clampCursor();
+    update();
 }

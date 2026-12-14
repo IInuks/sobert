@@ -1,7 +1,6 @@
 #include "mathengine.h"
 
-#include <QStringList>
-#include <numeric>
+#include <cmath>
 #include <stdexcept>
 
 namespace math {
@@ -29,6 +28,23 @@ Rational operator-(Rational a, Rational b) { return make((__int128)a.n * b.d - (
 Rational operator*(Rational a, Rational b) { return make((__int128)a.n * b.n, (__int128)a.d * b.d); }
 Rational operator/(Rational a, Rational b) { return make((__int128)a.n * b.d, (__int128)a.d * b.n); }
 bool operator==(Rational a, Rational b) { return a.n == b.n && a.d == b.d; }
+
+// ganzzahlige n-te Wurzel, falls exakt
+static std::optional<long long> iroot(long long x, int n) {
+    if (x < 0) {
+        if (n % 2 == 0) return std::nullopt;
+        auto r = iroot(-x, n);
+        if (!r) return std::nullopt;
+        return -*r;
+    }
+    long long g = llround(std::pow(double(x), 1.0 / n));
+    for (long long c = std::max(0LL, g - 2); c <= g + 2; ++c) {
+        __int128 p = 1;
+        for (int i = 0; i < n && p <= x; ++i) p *= c;
+        if (p == x) return c;
+    }
+    return std::nullopt;
+}
 
 // ---------- Poly ----------
 
@@ -66,13 +82,13 @@ static void addTerm(Poly &p, const Term &t) {
     p.terms.push_back(t);
 }
 
-Poly add(const Poly &a, const Poly &b) {
+static Poly add(const Poly &a, const Poly &b) {
     Poly r = a;
     for (auto &t : b.terms) addTerm(r, t);
     return r;
 }
 
-Poly neg(const Poly &a) {
+static Poly neg(const Poly &a) {
     Poly r = a;
     for (auto &t : r.terms) t.coef = Rational(0) - t.coef;
     return r;
@@ -87,7 +103,7 @@ static Mono mulMono(const Mono &a, const Mono &b) {
     return r;
 }
 
-Poly mul(const Poly &a, const Poly &b) {
+static Poly mul(const Poly &a, const Poly &b) {
     Poly r;
     for (auto &x : a.terms)
         for (auto &y : b.terms)
@@ -95,18 +111,15 @@ Poly mul(const Poly &a, const Poly &b) {
     return r;
 }
 
-std::optional<Poly> div(const Poly &a, const Poly &b) {
+static std::optional<Poly> div(const Poly &a, const Poly &b) {
     if (b.terms.empty()) throw std::domain_error("Division durch 0");
     if (b.terms.size() != 1) {
-        // Sonderfall: a ist ein Vielfaches von b (z.B. (2a+2b)/(a+b))
+        // a ist ein Vielfaches von b, z.B. (2a+2b)/(a+b)
         if (a.terms.size() == b.terms.size() && !a.terms.empty()) {
-            // Faktor über den ersten Term von b bestimmen
             for (auto &ta : a.terms) {
                 if (ta.mono != b.terms[0].mono) continue;
                 Rational f = ta.coef / b.terms[0].coef;
-                Poly scaled = mul(b, Poly::constant(f));
-                Poly diff = add(a, neg(scaled));
-                if (diff.terms.empty()) return Poly::constant(f);
+                if (add(a, neg(mul(b, Poly::constant(f)))).terms.empty()) return Poly::constant(f);
             }
         }
         return std::nullopt;
@@ -130,9 +143,44 @@ static std::optional<Poly> power(const Poly &base, const Poly &ex) {
     return r;
 }
 
+// exakte n-te Wurzel eines Einzelterms: √(16x²) = 4x
+static std::optional<Poly> root(const Poly &x, int n) {
+    if (n < 2) return std::nullopt;
+    if (x.terms.empty()) return Poly{};
+    if (x.terms.size() != 1) return std::nullopt;
+    const Term &t = x.terms[0];
+    auto rn = iroot(t.coef.n, n), rd = iroot(t.coef.d, n);
+    if (!rn || !rd) return std::nullopt;
+    Term r;
+    r.coef = Rational(*rn, *rd);
+    for (auto &[v, e] : t.mono) {
+        if (e % n) return std::nullopt;
+        r.mono[v] = e / n;
+    }
+    Poly p;
+    p.terms.push_back(r);
+    return p;
+}
+
 // ---------- Parser ----------
 
+static NodeP mk(Node::Kind k, NodeP a = nullptr, NodeP b = nullptr) {
+    auto n = std::make_shared<Node>();
+    n->kind = k;
+    n->a = a;
+    n->b = b;
+    return n;
+}
+
+static NodeP mkNum(Rational r) {
+    auto n = mk(Node::Num);
+    n->num = r;
+    return n;
+}
+
 namespace {
+
+const QChar SQRT(0x221A), CBRT(0x221B), QDRT(0x221C), PI(0x03C0);
 
 struct Parser {
     QString s;
@@ -147,90 +195,100 @@ struct Parser {
     }
     static bool isDivOp(QChar c) { return c == '/' || c == ':' || c == QChar(0x00F7); }
     static bool isMinus(QChar c) { return c == '-' || c == QChar(0x2212) || c == QChar(0x2013); }
+    static bool startsAtom(QChar c) {
+        return c == '(' || c == '[' || c.isLetter() || c.isDigit() || c == SQRT || c == CBRT || c == QDRT;
+    }
 
-    std::optional<Poly> expr() {
-        auto lhs = term();
-        if (!lhs) return std::nullopt;
-        Poly r = *lhs;
-        for (;;) {
+    NodeP expr() {
+        NodeP r = term();
+        while (r) {
             QChar c = peek();
             if (c == '+' || isMinus(c)) {
                 ++i;
-                auto rhs = term();
-                if (!rhs) return std::nullopt;
-                r = add(r, c == '+' ? *rhs : neg(*rhs));
+                NodeP rhs = term();
+                if (!rhs) return nullptr;
+                r = mk(c == '+' ? Node::Add : Node::Sub, r, rhs);
             } else {
-                return r;
+                break;
             }
         }
+        return r;
     }
 
-    std::optional<Poly> term() {
-        auto lhs = unary();
-        if (!lhs) return std::nullopt;
-        Poly r = *lhs;
-        for (;;) {
+    NodeP term() {
+        NodeP r = unary();
+        while (r) {
             QChar c = peek();
             if (isMulOp(c) || isDivOp(c)) {
                 ++i;
-                auto rhs = unary();
-                if (!rhs) return std::nullopt;
-                if (isMulOp(c)) {
-                    r = mul(r, *rhs);
-                } else {
-                    auto q = div(r, *rhs);
-                    if (!q) { err = "Division durch einen Summenterm kann ich nicht vereinfachen"; return std::nullopt; }
-                    r = *q;
-                }
-            } else if (c == '(' || c.isLetter() || c.isDigit()) {
-                // implizite Multiplikation: 2a, 3(a+b), ab, (a+b)(a-b)
-                auto rhs = power();
-                if (!rhs) return std::nullopt;
-                r = mul(r, *rhs);
+                NodeP rhs = unary();
+                if (!rhs) return nullptr;
+                r = mk(isMulOp(c) ? Node::Mul : Node::Div, r, rhs);
+            } else if (startsAtom(c)) {
+                // implizite Multiplikation: 2a, 3(a+b), ab, 2√3
+                NodeP rhs = power();
+                if (!rhs) return nullptr;
+                r = mk(Node::Mul, r, rhs);
             } else {
-                return r;
+                break;
             }
         }
+        return r;
     }
 
-    std::optional<Poly> unary() {
+    NodeP unary() {
         QChar c = peek();
-        if (isMinus(c)) { ++i; auto u = unary(); if (!u) return std::nullopt; return neg(*u); }
+        if (isMinus(c)) { ++i; NodeP u = unary(); return u ? mk(Node::Neg, u) : nullptr; }
         if (c == '+') { ++i; return unary(); }
         return power();
     }
 
-    std::optional<Poly> power() {
-        auto b = primary();
-        if (!b) return std::nullopt;
-        QChar c = peek();
-        if (c == '^') {
-            ++i;
-            auto e = unary();
-            if (!e) return std::nullopt;
-            auto p = math::power(*b, *e);
-            if (!p) { err = "Nur ganzzahlige Hochzahlen"; return std::nullopt; }
-            return p;
+    NodeP power() {
+        NodeP b = primary();
+        while (b) {
+            QChar c = peek();
+            if (c == '^') {
+                ++i;
+                NodeP e = unary();
+                if (!e) return nullptr;
+                b = mk(Node::Pow, b, e);
+            } else if (c == QChar(0x00B2) || c == QChar(0x00B3)) {
+                ++i;
+                b = mk(Node::Pow, b, mkNum(Rational(c == QChar(0x00B2) ? 2 : 3)));
+            } else {
+                break;
+            }
         }
-        if (c == QChar(0x00B2)) { ++i; return mul(*b, *b); }
-        if (c == QChar(0x00B3)) { ++i; return mul(mul(*b, *b), *b); }
         return b;
     }
 
-    std::optional<Poly> primary() {
+    NodeP group(QChar close) {
+        ++i;
+        NodeP e = expr();
+        if (!e) return nullptr;
+        if (peek() != close) { err = "Klammer fehlt"; return nullptr; }
+        ++i;
+        return e;
+    }
+
+    NodeP primary() {
         QChar c = peek();
-        if (c.isNull()) { err = "Ausdruck unvollständig"; return std::nullopt; }
-        if (c == '(' || c == '[') {
-            QChar close = c == '(' ? ')' : ']';
+        if (c.isNull()) { err = "Ausdruck unvollständig"; return nullptr; }
+        if (c == '(') return group(')');
+        if (c == '[') return group(']');
+        if (c == SQRT || c == CBRT || c == QDRT) {
             ++i;
-            auto e = expr();
-            if (!e) return std::nullopt;
-            if (peek() != close) { err = "Klammer fehlt"; return std::nullopt; }
-            ++i;
-            return e;
+            NodeP index = mkNum(Rational(c == SQRT ? 2 : c == CBRT ? 3 : 4));
+            if (c == SQRT && peek() == '[') {
+                index = group(']');
+                if (!index) return nullptr;
+            }
+            NodeP rad = primary();
+            if (!rad) return nullptr;
+            return mk(Node::Root, index, rad);
         }
         if (c.isDigit() || ((c == '.' || c == ',') && i + 1 < s.size() && s[i + 1].isDigit())) {
-            __int128 num = 0, den = 1;
+            long long num = 0, den = 1;
             bool frac = false;
             int digits = 0;
             while (i < s.size()) {
@@ -238,7 +296,7 @@ struct Parser {
                 if (d.isDigit()) {
                     num = num * 10 + d.digitValue();
                     if (frac) den *= 10;
-                    if (++digits > 17) { err = "Zahl zu lang"; return std::nullopt; }
+                    if (++digits > 17) { err = "Zahl zu lang"; return nullptr; }
                     ++i;
                 } else if ((d == '.' || d == ',') && !frac && i + 1 < s.size() && s[i + 1].isDigit()) {
                     frac = true;
@@ -247,28 +305,129 @@ struct Parser {
                     break;
                 }
             }
-            return Poly::constant(Rational((long long)num, (long long)den));
+            return mkNum(Rational(num, den));
         }
-        if (c.isLetter()) { ++i; return Poly::variable(c); }
+        if (c == PI) { ++i; return mk(Node::Pi); }
+        if (c.isLetter()) {
+            ++i;
+            auto n = mk(Node::Var);
+            n->var = c;
+            return n;
+        }
         err = QString("Unerwartetes Zeichen '%1'").arg(c);
-        return std::nullopt;
+        return nullptr;
     }
 };
 
 } // namespace
 
-std::optional<Poly> parse(const QString &text, QString *error) {
+NodeP parse(const QString &text, QString *error) {
     Parser p;
     p.s = text;
+    NodeP r;
     try {
-        auto r = p.expr();
-        if (r && p.peek().isNull()) return r;
-        if (r) p.err = QString("Unerwartetes Zeichen '%1'").arg(p.peek());
+        r = p.expr();
+        if (r && !p.peek().isNull()) {
+            p.err = QString("Unerwartetes Zeichen '%1'").arg(p.peek());
+            r = nullptr;
+        }
     } catch (const std::exception &e) {
         p.err = QString::fromUtf8(e.what());
+        r = nullptr;
     }
-    if (error) *error = p.err;
-    return std::nullopt;
+    if (!r && error) *error = p.err;
+    return r;
+}
+
+// ---------- Auswerten ----------
+
+static std::optional<Poly> polyRec(const NodeP &n, const Defs &defs) {
+    switch (n->kind) {
+    case Node::Num: return Poly::constant(n->num);
+    case Node::Var: {
+        auto it = defs.find(n->var);
+        if (it == defs.end()) return Poly::variable(n->var);
+        if (!it->second.exact) return std::nullopt;
+        return Poly::constant(it->second.r);
+    }
+    case Node::Pi: return std::nullopt;
+    case Node::Neg: {
+        auto a = polyRec(n->a, defs);
+        if (!a) return std::nullopt;
+        return neg(*a);
+    }
+    default: break;
+    }
+    auto a = polyRec(n->a, defs);
+    auto b = polyRec(n->b, defs);
+    if (!a || !b) return std::nullopt;
+    switch (n->kind) {
+    case Node::Add: return add(*a, *b);
+    case Node::Sub: return add(*a, neg(*b));
+    case Node::Mul: return mul(*a, *b);
+    case Node::Div: return div(*a, *b);
+    case Node::Pow: return power(*a, *b);
+    case Node::Root: {
+        // a = Index, b = Radikand
+        if (!a->isConstant() || !a->constantValue().isInteger()) return std::nullopt;
+        long long k = a->constantValue().n;
+        if (k < 2 || k > 64) return std::nullopt;
+        return root(*b, int(k));
+    }
+    default: return std::nullopt;
+    }
+}
+
+std::optional<Poly> toPoly(const NodeP &n, const Defs &defs) {
+    if (!n) return std::nullopt;
+    try {
+        return polyRec(n, defs);
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+}
+
+std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
+    if (!n) return std::nullopt;
+    auto ok = [](double v) -> std::optional<double> {
+        if (std::isfinite(v)) return v;
+        return std::nullopt;
+    };
+    switch (n->kind) {
+    case Node::Num: return n->num.toDouble();
+    case Node::Pi: return M_PI;
+    case Node::Var: {
+        auto it = defs.find(n->var);
+        if (it == defs.end()) return std::nullopt;
+        return it->second.exact ? it->second.r.toDouble() : it->second.d;
+    }
+    case Node::Neg: {
+        auto a = toDouble(n->a, defs);
+        if (!a) return std::nullopt;
+        return -*a;
+    }
+    default: break;
+    }
+    auto a = toDouble(n->a, defs), b = toDouble(n->b, defs);
+    if (!a || !b) return std::nullopt;
+    switch (n->kind) {
+    case Node::Add: return ok(*a + *b);
+    case Node::Sub: return ok(*a - *b);
+    case Node::Mul: return ok(*a * *b);
+    case Node::Div: if (*b == 0) return std::nullopt; return ok(*a / *b);
+    case Node::Pow: return ok(std::pow(*a, *b));
+    case Node::Root: {
+        double k = *a, x = *b;
+        if (k < 1) return std::nullopt;
+        if (x < 0) {
+            bool oddInt = std::fabs(k - std::round(k)) < 1e-12 && (long long)std::round(k) % 2 == 1;
+            if (!oddInt) return std::nullopt;
+            return ok(-std::pow(-x, 1.0 / k));
+        }
+        return ok(std::pow(x, 1.0 / k));
+    }
+    default: return std::nullopt;
+    }
 }
 
 // ---------- Ausgabe ----------
@@ -277,14 +436,12 @@ Style detectStyle(const QString &text) {
     Style st;
     QString t = text.trimmed();
     st.spaced = t.contains(' ');
-    // Komma als Dezimaltrenner nur, wenn es zwischen Ziffern steht
     for (int i = 1; i + 1 < t.size(); ++i)
         if (t[i] == ',' && t[i - 1].isDigit() && t[i + 1].isDigit()) st.comma = true;
     return st;
 }
 
 static QString decimalOrFraction(long long n, long long d, const Style &st) {
-    // abbrechende Dezimalzahl? (Nenner nur aus 2en und 5en)
     long long q = d;
     int twos = 0, fives = 0;
     while (q % 2 == 0) { q /= 2; ++twos; }
@@ -309,6 +466,17 @@ static QString decimalOrFraction(long long n, long long d, const Style &st) {
 QString formatNumber(Rational r, const Style &st) {
     if (r.isInteger()) return QString::number(r.n);
     return decimalOrFraction(r.n, r.d, st);
+}
+
+QString formatApprox(double v, const Style &st) {
+    QString res = QString::number(v, 'f', 4);
+    if (res.contains('.')) {
+        while (res.endsWith('0')) res.chop(1);
+        if (res.endsWith('.')) res.chop(1);
+    }
+    if (res == "-0") res = "0";
+    if (st.comma) res.replace('.', ',');
+    return res;
 }
 
 static QString varPart(const Mono &m, bool positive) {
@@ -342,7 +510,6 @@ QString format(const Poly &p, const Style &st) {
 
         QString body;
         if (denVars.isEmpty() && (ad == 1 || numVars.isEmpty())) {
-            // einfache Zahl oder ganzzahliger Koeffizient: 3a, a, 0,5, 1/3
             QString c = formatNumber(Rational(an, ad), st);
             if (numVars.isEmpty()) body = c;
             else body = (an == 1 && ad == 1) ? numVars : c + numVars;
@@ -375,23 +542,52 @@ static bool isPlainNumber(const QString &s) {
     return true;
 }
 
-std::optional<QString> evaluate(const QString &expr, const Style &st) {
+std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Style &st) {
     if (expr.trimmed().isEmpty() || isPlainNumber(expr)) return std::nullopt;
-    auto p = parse(expr);
-    if (!p || !p->isConstant()) return std::nullopt;
-    Rational v = p->constantValue();
-    QString res = formatNumber(v, st);
-    QString compact = expr;
-    compact.remove(' ');
-    if (res == compact) {
-        // schon gekürzter Bruch wie 10/3: gerundeten Wert vorschlagen
-        double x = double(v.n) / double(v.d);
-        res = QString::number(x, 'f', 4);
-        while (res.endsWith('0')) res.chop(1);
-        if (st.comma) res.replace('.', ',');
-        res = QString::fromUtf8("≈ ") + res;
+    NodeP n = parse(expr);
+    if (!n) return std::nullopt;
+    auto p = toPoly(n, defs);
+    if (p && p->isConstant()) {
+        Rational v = p->constantValue();
+        QString res = formatNumber(v, st);
+        QString compact = expr;
+        compact.remove(' ');
+        if (res != compact) return res;
+        return formatApprox(v.toDouble(), st); // 10/3 -> 3.3333
     }
-    return res;
+    if (p) return std::nullopt; // Variablen ohne Wert: nicht helfen
+    auto d = toDouble(n, defs);
+    if (!d) return std::nullopt;
+    return formatApprox(*d, st);
+}
+
+std::optional<std::pair<QChar, Value>> definition(const QString &lineIn, const Defs &defs) {
+    QString line = lineIn;
+    int bar = line.indexOf('|');
+    if (bar >= 0) line = line.left(bar);
+    QStringList parts = line.split('=');
+    if (parts.size() < 2) return std::nullopt;
+    QString name = parts[0].trimmed();
+    if (name.size() != 1 || !name[0].isLetter() || name[0] == PI) return std::nullopt;
+    QString rhs;
+    for (int k = parts.size() - 1; k >= 1 && rhs.isEmpty(); --k) rhs = parts[k].trimmed();
+    if (rhs.isEmpty()) return std::nullopt;
+    NodeP n = parse(rhs);
+    if (!n) return std::nullopt;
+    Value v;
+    auto p = toPoly(n, defs);
+    if (p && p->isConstant()) {
+        v.exact = true;
+        v.r = p->constantValue();
+        v.d = v.r.toDouble();
+        return std::make_pair(name[0], v);
+    }
+    if (p) return std::nullopt;
+    auto d = toDouble(n, defs);
+    if (!d) return std::nullopt;
+    v.exact = false;
+    v.d = *d;
+    return std::make_pair(name[0], v);
 }
 
 std::optional<QString> transform(const QString &equation, const QString &opText, QString *error) {
@@ -411,18 +607,44 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
     if (kind == QChar(0x2212) || kind == QChar(0x2013)) kind = '-';
     if (kind == QChar(0x00B7) || kind == QChar(0x00D7) || kind == QChar(0x22C5)) kind = '*';
     if (kind == ':' || kind == QChar(0x00F7)) kind = '/';
-    if (kind != '+' && kind != '-' && kind != '*' && kind != '/' && kind != '^')
-        return fail("Umformung muss mit + - * / : oder ^ beginnen");
+    if (kind == QChar(0x00B2) || kind == QChar(0x00B3)) {
+        arg = kind == QChar(0x00B2) ? "2" : "3";
+        kind = '^';
+    }
+    int rootIndex = 0;
+    if (kind == SQRT || kind == CBRT || kind == QDRT) {
+        rootIndex = kind == SQRT ? 2 : kind == CBRT ? 3 : 4;
+        if (kind == SQRT && arg.startsWith('[')) {
+            int close = arg.indexOf(']');
+            bool okNum = false;
+            if (close > 0) rootIndex = arg.mid(1, close - 1).trimmed().toInt(&okNum);
+            if (!okNum || rootIndex < 2) return fail("Wurzel-Index: z.B. | √[3]");
+            arg = arg.mid(close + 1).trimmed();
+        }
+        if (!arg.isEmpty()) return fail("Nach | √ kommt nichts mehr");
+        kind = 'r';
+    } else if (kind != '+' && kind != '-' && kind != '*' && kind != '/' && kind != '^') {
+        return fail("Umformung muss mit + - * / : ^ oder √ beginnen");
+    }
 
-    QString perr;
-    auto a = parse(arg, &perr);
-    if (!a) return fail("Umformung: " + perr);
+    std::optional<Poly> a;
+    if (kind != 'r') {
+        QString perr;
+        NodeP an = parse(arg, &perr);
+        if (!an) return fail("Umformung: " + perr);
+        a = toPoly(an, {});
+        if (!a) return fail("Umformung lässt sich nicht exakt rechnen");
+    }
 
+    const Defs none;
     QStringList outSides;
     try {
         for (const QString &side : sides) {
-            auto p = parse(side, &perr);
-            if (!p) return fail("Gleichung: " + perr);
+            QString perr;
+            NodeP sn = parse(side, &perr);
+            if (!sn) return fail("Gleichung: " + perr);
+            auto p = toPoly(sn, none);
+            if (!p) return fail("Gleichung lässt sich nicht exakt umformen (π, Wurzel oder Bruch durch Summe)");
             Poly r;
             switch (kind.unicode()) {
             case '+': r = add(*p, *a); break;
@@ -434,13 +656,28 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
                 r = *q;
                 break;
             }
+            case 'r': {
+                auto q = root(*p, rootIndex);
+                if (q) {
+                    r = *q;
+                } else {
+                    QString inner = format(*p, st);
+                    QString sign = rootIndex == 2 ? QString(SQRT)
+                                 : rootIndex == 3 ? QString(CBRT)
+                                 : rootIndex == 4 ? QString(QDRT)
+                                 : QString(SQRT) + "[" + QString::number(rootIndex) + "]";
+                    bool simple = p->terms.size() == 1 && !inner.contains('/') && !inner.startsWith('-');
+                    outSides << sign + (simple ? inner : "(" + inner + ")");
+                    continue;
+                }
+                break;
+            }
             case '/': {
                 if (a->terms.empty()) return fail("Division durch 0");
                 auto q = div(*p, *a);
                 if (q) {
                     r = *q;
                 } else {
-                    // nicht vereinfachbar: als Bruch stehen lassen
                     QString num = format(*p, st), den = format(*a, st);
                     if (p->terms.size() > 1) num = "(" + num + ")";
                     outSides << num + "/(" + den + ")";

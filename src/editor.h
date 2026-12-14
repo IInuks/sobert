@@ -1,28 +1,149 @@
+// Vim-artiger Editor mit Mathe-Darstellung und grauen Vorschlägen.
+// Die Cursor-Zeile ist Rohtext, alle anderen Zeilen werden als Mathe gesetzt.
 #pragma once
 
-#include <QPlainTextEdit>
+#include "mathengine.h"
+#include "mathlayout.h"
 
-// Texteditor mit grauen Vorschlägen (Tab nimmt an, Esc verwirft).
-class Editor : public QPlainTextEdit {
+#include <QHash>
+#include <QStringList>
+#include <QWidget>
+#include <functional>
+
+class Editor : public QWidget {
     Q_OBJECT
 public:
+    enum Mode { Normal, Insert, Visual, VisualLine, Command, Search };
+
     explicit Editor(QWidget *parent = nullptr);
 
+    QString text() const { return lines.join('\n'); }
+    void setText(const QString &t);
+    bool isModified() const { return modified; }
+    void setModified(bool m);
+    Mode mode() const { return mode_; }
+    QStringList lineList() const { return lines; }
+    int cursorRow() const { return row; }
+    int cursorCol() const { return col; }
+
+    void insertSnippet(const QString &text, int cursorBack);
+    void zoom(int delta);
+    void toggleRaw();
+    void message(const QString &m, bool error = false);
+    void setFileName(const QString &name) { fileName = name; update(); }
+
+    // vom Hauptfenster gesetzt
+    std::function<bool(const QString &path)> onSave;     // leer = aktueller Pfad
+    std::function<bool(const QString &path, bool force)> onOpen;
+    std::function<void(bool force)> onQuit;
+    std::function<void(bool force)> onNew;
+    std::function<void()> onHelp;
+    std::function<void()> onCharMenu;
+
 signals:
-    void hint(const QString &msg);
+    void modifiedChanged(bool);
 
 protected:
+    void paintEvent(QPaintEvent *) override;
     void keyPressEvent(QKeyEvent *e) override;
-    void paintEvent(QPaintEvent *e) override;
+    void inputMethodEvent(QInputMethodEvent *e) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery q) const override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
+    bool focusNextPrevChild(bool) override { return false; }
+    void resizeEvent(QResizeEvent *) override { ensureVisible(); }
 
 private:
-    QString ghost() const;            // Rest, der grau angezeigt wird
-    QString liveSuggestion() const;   // "1+1=" -> "2"
-    QString findEquation(int blockNumber, const QString &lineBeforePipe) const;
-    bool handleEnter();
+    struct Pos {
+        int r = 0, c = 0;
+        bool operator<(const Pos &o) const { return r < o.r || (r == o.r && c < o.c); }
+        bool operator==(const Pos &o) const { return r == o.r && c == o.c; }
+    };
+    struct Snapshot { QStringList lines; int row, col; };
+    struct Motion { Pos to; bool linewise = false, inclusive = false, ok = false; };
 
-    // Vorschlag nach Umformung: ganze Zeile für einen Block
-    int pendingBlock = -1;
+    // Inhalt
+    QStringList lines{QString()};
+    int row = 0, col = 0;
+    bool modified = false;
+    Mode mode_ = Normal;
+    QString fileName;
+
+    // Vim-Zustand
+    int count = 0;
+    QString pending;           // "d", "c", "y", "g", "r", "di", "z" …
+    Pos anchor;                // Visual-Anker
+    QString reg;
+    bool regLinewise = false;
+    QString cmdline;
+    QStringList cmdHistory;
+    int cmdHistPos = -1;
+    QString lastSearch;
+    QString msg;
+    bool msgError = false;
+
+    // Undo
+    std::vector<Snapshot> undoStack, redoStack;
+    Snapshot insertStart;
+    bool insertDirty = false;
+
+    // Vorschläge
+    int pendingRow = -1;
     QString pendingLine;
     bool dismissed = false;
+
+    // Darstellung
+    bool rawAll = false;
+    QFont fnt;
+    double hOffset = 0;
+    int topLine = 0;
+    mutable QHash<QString, layout::BoxP> layoutCache;
+
+    // --- Bearbeiten ---
+    void modify();
+    void undo();
+    void redo();
+    void setMode(Mode m);
+    void clampCursor();
+    void insertText(const QString &t);
+    QString rangeText(Pos a, Pos b) const;      // [a, b)
+    void removeRange(Pos a, Pos b);
+    void yank(const QString &t, bool linewise);
+    void paste(bool before);
+    void applyOperator(QChar op, const Motion &m);
+    void deleteLines(int r1, int r2, bool toReg);
+    void joinLines(int n);
+
+    // --- Bewegung ---
+    Motion motion(const QString &key, int n);
+    Pos wordForward(Pos p, bool toEnd) const;
+    Pos wordBackward(Pos p) const;
+    int firstNonBlank(int r) const;
+    bool innerWord(Pos &a, Pos &b) const;
+    void search(bool forward, bool skipCurrent = true);
+
+    // --- Tasten ---
+    void keyNormal(QKeyEvent *e);
+    void keyInsert(QKeyEvent *e);
+    void keyVisual(QKeyEvent *e);
+    void keyCmdline(QKeyEvent *e);
+    void runCommand(const QString &cmd);
+    bool handleMathEnter();
+
+    // --- Mathe ---
+    math::Defs defsBefore(int r) const;
+    QString liveSuggestion() const;
+    QString ghost() const;
+    QString findEquation(int r, const QString &beforePipe) const;
+
+    // --- Zeichnen ---
+    bool isRaw(int r) const;
+    layout::BoxP boxFor(int r) const;
+    double lineAscent(int r) const;
+    double lineHeight(int r) const;
+    double gutterWidth() const;
+    double textHeight() const;
+    double xOfCol(int r, int c) const;
+    int colAtX(int r, double x) const;
+    void ensureVisible();
 };
