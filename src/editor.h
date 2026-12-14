@@ -20,7 +20,7 @@ public:
         bool liveCursor = true;    // Cursor-Zeile auch als Mathe zeigen
         bool suggestions = true;   // Rechenergebnisse vorschlagen
         bool simplify = true;      // "= Enter" fasst zusammen
-        bool relNumbers = true;    // relative Zeilennummern
+        bool relNumbers = false;   // relative Zeilennummern (wie Vim)
         bool autoClose = true;     // ( tippt gleich ) dazu
         bool degrees = true;       // sin/cos/tan in Grad (sonst Bogenmaß)
     };
