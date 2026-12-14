@@ -146,6 +146,9 @@ private:
     // --- Mathe ---
     math::Defs defsBefore(int r) const;
     QString liveSuggestion() const;
+    QString suggestionExpr(const QString &line) const;
+    QString suggestionProblem() const;
+    static QString normalizeInput(QString t);
     QString ghost() const;
     QString findEquation(int r, const QString &beforePipe) const;
 

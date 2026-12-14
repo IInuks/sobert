@@ -314,7 +314,7 @@ struct Parser {
             n->var = c;
             return n;
         }
-        err = QString("Unerwartetes Zeichen '%1'").arg(c);
+        err = QString("Unerwartetes Zeichen '%1' (U+%2)").arg(c).arg(int(c.unicode()), 4, 16, QChar('0'));
         return nullptr;
     }
 };
@@ -328,7 +328,7 @@ NodeP parse(const QString &text, QString *error) {
     try {
         r = p.expr();
         if (r && !p.peek().isNull()) {
-            p.err = QString("Unerwartetes Zeichen '%1'").arg(p.peek());
+            p.err = QString("Unerwartetes Zeichen '%1' (U+%2)").arg(p.peek()).arg(int(p.peek().unicode()), 4, 16, QChar('0'));
             r = nullptr;
         }
     } catch (const std::exception &e) {

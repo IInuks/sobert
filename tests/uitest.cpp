@@ -56,6 +56,14 @@ int main(int argc, char **argv) {
     reset(e); keys(e, "iErgebnis ="); key(e, Qt::Key_Return);
     check(e, "Text mit = bleibt Text", "Ergebnis =\n");
 
+    reset(e); keys(e, QString::fromUtf8("i√(30²+5²) =\u00a0")); key(e, Qt::Key_Tab);
+    check(e, "geschütztes Leerzeichen nach =", QString::fromUtf8("√(30²+5²) =\u00a030.4138"));
+    reset(e); keys(e, QString::fromUtf8("i√(30ˆ2+5ˆ2) =")); key(e, Qt::Key_Tab);
+    check(e, "Tottasten-ˆ wird ^", QString::fromUtf8("√(30^2+5^2) = 30.4138"));
+    reset(e); keys(e, QString::fromUtf8("i3ª+1 ="));
+    QApplication::processEvents();
+    e.grab().save("build/problem.png");
+
     // Brüche
     reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "3"); key(e, Qt::Key_Down); keys(e, "4");
     key(e, Qt::Key_Tab); keys(e, "+1");

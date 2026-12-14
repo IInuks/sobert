@@ -747,7 +747,7 @@ void Editor::keyInsert(QKeyEvent *e) {
     QString t = e->text();
     if (!t.isEmpty() && t[0].isPrint() && !(e->modifiers() & Qt::AltModifier)) {
         modify();
-        insertText(t);
+        insertText(normalizeInput(t));
     }
 }
 
@@ -832,7 +832,7 @@ void Editor::runCommand(const QString &raw) {
 void Editor::inputMethodEvent(QInputMethodEvent *e) {
     QString t = e->commitString();
     if (!t.isEmpty()) {
-        if (mode_ == Insert) { modify(); insertText(t); }
+        if (mode_ == Insert) { modify(); insertText(normalizeInput(t)); }
         else if (mode_ == Command || mode_ == Search) cmdline += t;
         ensureVisible();
         update();
@@ -847,6 +847,13 @@ QVariant Editor::inputMethodQuery(Qt::InputMethodQuery q) const {
         return QRect(int(gutterWidth() + 8 + xOfCol(row, col) - hOffset), 0, 2, int(fm.height()));
     }
     return QWidget::inputMethodQuery(q);
+}
+
+// Zeichen aus Tottasten vereinheitlichen
+QString Editor::normalizeInput(QString t) {
+    t.replace(QChar(0x02C6), '^'); // ˆ
+    t.replace(QChar(0xFF3E), '^'); // ＾
+    return t;
 }
 
 void Editor::insertSnippet(const QString &t, int back) {
@@ -891,16 +898,51 @@ math::Defs Editor::defsBefore(int r) const {
 QString Editor::liveSuggestion() const {
     if (!cfg.suggestions) return {};
     const QString &line = lines[row];
-    QString t = line;
-    while (t.endsWith(' ')) t.chop(1);
-    if (!t.endsWith('=') || t.contains('|')) return {};
-    t.chop(1);
-    QString expr = t.mid(t.lastIndexOf('=') + 1);
+    QString expr = suggestionExpr(line);
+    if (expr.isNull()) return {};
     auto st = math::detectStyle(expr);
     auto r = math::evaluate(expr, defsBefore(row), st);
     if (!r) return {};
-    bool needSpace = st.spaced && !line.endsWith(' ');
+    // Leerzeichen wie vor dem = auch danach
+    QString t = line;
+    while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
+    bool spaceBeforeEq = t.size() >= 2 && t[t.size() - 2].isSpace();
+    bool needSpace = (st.spaced || spaceBeforeEq) && !(line.size() && line.back().isSpace());
     return (needSpace ? " " : "") + *r;
+}
+
+// Teil zwischen letztem und vorletztem "=", wenn die Zeile auf "=" endet (sonst null)
+QString Editor::suggestionExpr(const QString &line) const {
+    QString t = line;
+    while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
+    if (!t.endsWith('=') || t.contains('|')) return QString();
+    t.chop(1);
+    QString expr = t.mid(t.lastIndexOf('=') + 1);
+    if (expr.trimmed().isEmpty()) return QString();
+    return expr;
+}
+
+// Warum kommt kein Vorschlag? (nur bei Lesefehlern, nicht bei Variablen ohne Wert)
+QString Editor::suggestionProblem() const {
+    if (mode_ != Insert || !cfg.suggestions) return {};
+    const QString &line = lines[row];
+    QString expr = suggestionExpr(line);
+    if (expr.isNull() || !liveSuggestion().isEmpty()) return {};
+    int run = 0;
+    for (QChar c : expr) {
+        run = c.isLetter() ? run + 1 : 0;
+        if (run >= 3) return {}; // Text
+    }
+    QString err;
+    if (!math::parse(expr, &err)) return "Kein Vorschlag: " + err;
+    // Zeichen, die als Variable gelesen werden, aber keine normalen Buchstaben sind
+    for (QChar c : expr) {
+        bool normal = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c.unicode() >= 0x0370 && c.unicode() <= 0x03FF);
+        if (c.isLetter() && !normal)
+            return QString("Kein Vorschlag: unbekanntes Zeichen '%1' (U+%2)").arg(c).arg(int(c.unicode()), 4, 16, QChar('0'));
+    }
+    if (col != line.size()) return "Kein Vorschlag: Cursor steht nicht am Zeilenende";
+    return {};
 }
 
 QString Editor::ghost() const {
@@ -948,7 +990,7 @@ bool Editor::handleMathEnter() {
         // "= Enter": zusammenfassen. Gleichung -> nächste Zeile schlägt "11=11" vor,
         // Rechnung -> nächste Zeile beginnt mit "= " und schlägt das Ergebnis vor.
         QString t = line;
-        while (t.endsWith(' ')) t.chop(1);
+        while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
         if (!t.endsWith('=')) return false;
         t.chop(1);
         QString body = t.trimmed();
@@ -1291,6 +1333,9 @@ void Editor::paintEvent(QPaintEvent *) {
     } else if (!msg.isEmpty()) {
         p.setPen(msgError ? ERR : FG);
         p.drawText(cr, Qt::AlignVCenter, msg);
+    } else if (QString pr = suggestionProblem(); !pr.isEmpty()) {
+        p.setPen(HINT);
+        p.drawText(cr, Qt::AlignVCenter, pr);
     } else if (mode_ == Normal && lines.size() == 1 && lines[0].isEmpty()) {
         p.setPen(HINT);
         p.drawText(cr, Qt::AlignVCenter, "i = schreiben · Esc = Normalmodus · :w speichern · Strg+K Sonderzeichen · F1 Hilfe");
