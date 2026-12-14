@@ -105,6 +105,7 @@ static QString commandsHtml() {
         {":e datei.txt", "Datei öffnen (:e ohne Namen = Dialog)"},
         {":neu", "neues leeres Dokument"},
         {":12", "zu Zeile 12 springen"},
+        {":@3  :@-1", "Ergebnis von Zeile 3 / der Zeile darüber als Zahl einfügen"},
         {":vars", "alle definierten Variablen zeigen"},
         {":zeichen", "Sonderzeichen-Menü"},
         {":roh", "Mathe-Ansicht ↔ Rohtext (wie F2)"},
@@ -142,6 +143,7 @@ Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> z
 <h3>Ergebnis einer anderen Zeile: @</h3>
 <p><code>@3</code> ist das Ergebnis von Zeile 3, <code>@-1</code> das der Zeile darüber,
 <code>@-2</code> zwei darüber (passt zu den relativen Zeilennummern links), <code>@</code> allein = Zeile darüber.<br>
+Als Befehl: <code>:@3</code> im Normalmodus fügt das Ergebnis von Zeile 3 als Zahl hinter dem Cursor ein.<br>
 Beispiel: Zeile 1 <code>3·4=12</code>, dann <code>@1+1=</code> → <code>13</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
 Das Ergebnis einer Zeile ist die letzte Seite, die sich ausrechnen lässt. Nicht exakte Werte wie √2
 werden ungerundet weitergegeben.</p>

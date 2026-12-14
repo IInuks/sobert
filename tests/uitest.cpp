@@ -98,6 +98,11 @@ int main(int argc, char **argv) {
     reset(e); keys(e, "i√2"); key(e, Qt::Key_Return); keys(e, "@1^2 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "@ bei = Enter", "√2\n@1^2 =\n= 2");
 
+    reset(e); keys(e, "i3*4="); key(e, Qt::Key_Tab); key(e, Qt::Key_Return); keys(e, "√2"); key(e, Qt::Key_Return);
+    keys(e, "x="); key(e, Qt::Key_Escape); keys(e, ":@1"); key(e, Qt::Key_Return); keys(e, "+"); key(e, Qt::Key_Escape);
+    keys(e, ":@-1"); key(e, Qt::Key_Return);
+    check(e, ":@1 und :@-1", "3*4=12\n√2\nx=12+1.4142");
+
     // Brüche
     reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "3"); key(e, Qt::Key_Down); keys(e, "4");
     key(e, Qt::Key_Tab); keys(e, "+1");

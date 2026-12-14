@@ -670,8 +670,9 @@ void Editor::keyInsert(QKeyEvent *e) {
     bool ctrl = e->modifiers() & Qt::ControlModifier;
     int len = lines[row].size();
     if (e->key() == Qt::Key_Escape || (ctrl && e->key() == Qt::Key_BracketLeft)) {
+        int c = col;
         setMode(Normal);
-        col = std::max(0, col - 1);
+        col = std::max(0, c - 1);
         clampCursor();
         return;
     }
@@ -823,6 +824,29 @@ void Editor::runCommand(const QString &raw) {
         return;
     }
     if (c == "$") { row = lines.size() - 1; col = firstNonBlank(row); return; }
+    if (c.startsWith('@')) {
+        // :@3 / :@-1 / :@  -> Ergebnis dieser Zeile als Zahl hinter dem Cursor einfügen
+        QString ref = c.mid(1).trimmed();
+        bool okNum = ref.isEmpty();
+        int num = ref.isEmpty() ? -1 : ref.toInt(&okNum);
+        if (!okNum) { message("So geht's: :@3 (Zeile 3) oder :@-1 (Zeile darüber)", true); return; }
+        int target = ref.isEmpty() || ref.startsWith('-') ? row + num : num - 1;
+        if (ref.isEmpty()) target = row - 1;
+        if (target < 0 || target >= lines.size()) { message(QString("Zeile %1 gibt es nicht").arg(target + 1), true); return; }
+        auto v = target == row ? std::nullopt : lineValue(target);
+        if (!v) { message(QString("Zeile %1 hat kein Ergebnis").arg(target + 1), true); return; }
+        QString val = *v;
+        // nicht exakte Werte (Ausdruck wie √2) als gerundete Zahl einfügen
+        if (auto n = math::parse(val); n && !math::toPoly(n, defsBefore(target))) {
+            if (auto d = math::toDouble(n, defsBefore(target))) val = math::formatApprox(*d, math::Style{});
+        }
+        if (!lines[row].isEmpty()) col = std::min(int(lines[row].size()), col + 1);
+        setMode(Insert);
+        modify();
+        insertText(val);
+        message(QString("Ergebnis von Zeile %1 eingefügt").arg(target + 1));
+        return;
+    }
     int sp = c.indexOf(' ');
     QString cmd = sp < 0 ? c : c.left(sp);
     QString arg = sp < 0 ? QString() : c.mid(sp + 1).trimmed();
