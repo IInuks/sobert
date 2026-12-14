@@ -1,0 +1,8 @@
+QT += widgets
+CONFIG += c++17 release
+TARGET = notepad
+DESTDIR = build
+OBJECTS_DIR = build/obj
+MOC_DIR = build/moc
+SOURCES += src/main.cpp src/editor.cpp src/mathengine.cpp
+HEADERS += src/editor.h src/mathengine.h
