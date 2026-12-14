@@ -139,6 +139,13 @@ Alle Funktionen sind auch im Strg+K-Menü unter „Funktionen“ (Suche: „sin�
 Danach ergibt <code>a·2=</code> den Vorschlag <code>20</code>. Auch <code>b=2a+1</code> geht.
 Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> zeigt alle).</p>
 
+<h3>Ergebnis einer anderen Zeile: @</h3>
+<p><code>@3</code> ist das Ergebnis von Zeile 3, <code>@-1</code> das der Zeile darüber,
+<code>@-2</code> zwei darüber (passt zu den relativen Zeilennummern links), <code>@</code> allein = Zeile darüber.<br>
+Beispiel: Zeile 1 <code>3·4=12</code>, dann <code>@1+1=</code> → <code>13</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
+Das Ergebnis einer Zeile ist die letzte Seite, die sich ausrechnen lässt. Nicht exakte Werte wie √2
+werden ungerundet weitergegeben.</p>
+
 <h3>Umformen mit |</h3>
 <p><code>a+b=7 | -b</code> und <b>Enter</b> → die nächste Zeile schlägt <code>a=7-b</code> vor, <b>Tab</b> übernimmt.<br>
 Die Umformung kann auch allein in der Zeile unter der Gleichung stehen: <code>| ·2</code></p>

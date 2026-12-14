@@ -19,6 +19,7 @@ const std::vector<CharEntry> &charEntries() {
         {"xⁿ", "^()", 1, "hoch potenz exponent", "Wurzeln & Brüche"},
         {"x²", "^2", 0, "hoch zwei quadrat", "Wurzeln & Brüche"},
         {"x³", "^3", 0, "hoch drei kubik", "Wurzeln & Brüche"},
+        {"@n", "@", 0, "zeile ergebnis referenz verweis at", "Wurzeln & Brüche"},
         // Funktionen
         {"sin", "sin()", 1, "sinus sin trigonometrie winkel", "Funktionen"},
         {"cos", "cos()", 1, "kosinus cosinus cos", "Funktionen"},

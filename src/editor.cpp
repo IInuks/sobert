@@ -756,6 +756,19 @@ void Editor::keyInsert(QKeyEvent *e) {
             ++col; // schließende Klammer überspringen
             return;
         }
+        if (cfg.autoClose && t == "=" && (next == ')' || next == ']')) {
+            // "=" gehört hinter die Klammern: √(30²+5² |) -> √(30²+5²) =
+            QString &l = lines[row];
+            int j = col;
+            while (j < l.size() && (l[j] == ')' || l[j] == ']')) ++j;
+            int sp = 0;
+            while (col - sp > 0 && l[col - sp - 1] == ' ') ++sp;
+            modify();
+            QString closers = l.mid(col, j - col);
+            l = l.left(col - sp) + closers + QString(sp ? " " : "") + "=" + l.mid(j);
+            col = col - sp + closers.size() + (sp ? 1 : 0) + 1;
+            return;
+        }
         modify();
         insertText(normalizeInput(t));
         if (cfg.autoClose && (t == "(" || t == "[") && (next.isNull() || next.isSpace() || QString(")]=+-*/·:|").contains(next))) {
@@ -902,11 +915,78 @@ void Editor::toggleRaw() {
 
 // ================= Mathe =================
 
-math::Defs Editor::defsBefore(int r) const {
+math::Defs Editor::defsBefore(int r, int depth) const {
     math::Defs d;
-    for (int i = 0; i < std::min(r, int(lines.size())); ++i)
-        if (auto def = math::definition(lines[i], d)) d[def->first] = def->second;
+    for (int i = 0; i < std::min(r, int(lines.size())); ++i) {
+        const QString &l = lines[i];
+        QString line = (depth < 6 && l.contains('@')) ? expandRefs(l, i, depth + 1) : l;
+        if (auto def = math::definition(line, d)) d[def->first] = def->second;
+    }
     return d;
+}
+
+// Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt
+std::optional<QString> Editor::lineValue(int r, int depth) const {
+    if (r < 0 || r >= lines.size() || depth > 6) return std::nullopt;
+    QString line = lines[r];
+    int bar = line.indexOf('|');
+    if (bar >= 0) line = line.left(bar);
+    QStringList parts = line.split('=');
+    math::Defs defs = defsBefore(r, depth + 1);
+    math::Style st;
+    st.fracParens = true;
+    for (int k = parts.size() - 1; k >= 0; --k) {
+        QString part = parts[k].trimmed();
+        if (part.isEmpty() || math::looksLikeText(part)) continue;
+        part = math::closeBrackets(expandRefs(part, r, depth + 1));
+        math::NodeP n = math::parse(part);
+        if (!n) continue;
+        auto p = math::toPoly(n, defs);
+        if (p && p->isConstant()) return math::formatNumber(p->constantValue(), st);
+        if (p) continue; // Variablen ohne Wert
+        // nicht exakt (√2, sin 30 …): den Ausdruck selbst einsetzen, damit nichts gerundet wird
+        if (auto d = math::toDouble(n, defs)) {
+            QString noFuncs = part;
+            for (const QString &f : math::functionNames()) noFuncs.remove(f, Qt::CaseInsensitive);
+            bool hasVars = std::any_of(noFuncs.begin(), noFuncs.end(),
+                                       [](QChar c) { return c.isLetter() && c != QChar(0x03C0); });
+            return hasVars ? math::formatApprox(*d, st) : part;
+        }
+    }
+    return std::nullopt;
+}
+
+// @3 = Ergebnis von Zeile 3, @-1 = Zeile darüber, @ allein = Zeile darüber
+QString Editor::expandRefs(const QString &text, int r, int depth, QString *err) const {
+    if (!text.contains('@')) return text;
+    QString out;
+    for (int i = 0; i < text.size(); ++i) {
+        if (text[i] != '@') { out += text[i]; continue; }
+        int j = i + 1;
+        bool rel = j < text.size() && (text[j] == '-' || text[j] == QChar(0x2212));
+        if (rel) ++j;
+        int k = j;
+        while (k < text.size() && text[k].isDigit()) ++k;
+        int target;
+        if (k == j) {
+            if (rel) { out += text.mid(i, j - i); i = j - 1; continue; }
+            target = r - 1; // nur "@"
+        } else {
+            int num = text.mid(j, k - j).toInt();
+            target = rel ? r - num : num - 1;
+        }
+        auto v = target == r ? std::nullopt : lineValue(target, depth + 1);
+        if (v) {
+            out += "(" + *v + ")";
+        } else {
+            if (err && err->isEmpty())
+                *err = (target < 0 || target >= lines.size()) ? QString("Zeile %1 gibt es nicht").arg(target + 1)
+                                                               : QString("Zeile %1 hat kein Ergebnis").arg(target + 1);
+            out += text.mid(i, k - i);
+        }
+        i = k - 1;
+    }
+    return out;
 }
 
 QString Editor::liveSuggestion() const {
@@ -915,6 +995,7 @@ QString Editor::liveSuggestion() const {
     QString expr = suggestionExpr(line);
     if (expr.isNull()) return {};
     auto st = math::detectStyle(expr);
+    expr = expandRefs(expr, row);
     auto r = math::evaluate(expr, defsBefore(row), st);
     if (!r) return {};
     // Leerzeichen wie vor dem = auch danach
@@ -944,6 +1025,9 @@ QString Editor::suggestionProblem() const {
     if (expr.isNull() || !liveSuggestion().isEmpty()) return {};
     if (math::looksLikeText(expr)) return {};
     QString err;
+    QString refErr;
+    expr = expandRefs(expr, row, 0, &refErr);
+    if (!refErr.isEmpty()) return "Kein Vorschlag: " + refErr;
     if (!math::parse(math::closeBrackets(expr), &err)) return "Kein Vorschlag: " + err;
     // Zeichen, die als Variable gelesen werden, aber keine normalen Buchstaben sind
     for (QChar c : expr) {
@@ -1008,6 +1092,7 @@ bool Editor::handleMathEnter() {
         if (body.isEmpty()) return false;
         auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
         if (body.contains('=')) {
+            body = expandRefs(body, row);
             auto simp = cfg.simplify ? math::simplify(body) : std::nullopt;
             suggestion = simp ? *simp : body;
             message(simp && bare(*simp) != bare(body) ? "Tab übernimmt die zusammengefasste Gleichung"
@@ -1015,7 +1100,7 @@ bool Editor::handleMathEnter() {
         } else {
             // kein Rechenausdruck (Text, Wörter): normale neue Zeile
             if (math::looksLikeText(body)) return false;
-            body = math::closeBrackets(body);
+            body = math::closeBrackets(expandRefs(body, row));
             if (!math::parse(body)) return false;
             QString res;
             if (cfg.simplify) {

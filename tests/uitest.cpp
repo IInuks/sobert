@@ -82,6 +82,22 @@ int main(int argc, char **argv) {
     e.insertSnippet("sin()", 1); keys(e, "90");
     check(e, "Menü-Snippet sin()", "arctan(1) =\n= 45sin(90)");
 
+    // = springt hinter die Klammer
+    reset(e); keys(e, "i√(30^2+5^2 ="); key(e, Qt::Key_Tab);
+    check(e, "= hinter die Wurzelklammer", "√(30^2+5^2) = 30.4138");
+    reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "4="); key(e, Qt::Key_Tab);
+    check(e, "= aus dem Bruch heraus", "(1)/(4)=0.25");
+
+    // Zeilen-Ergebnisse
+    reset(e); keys(e, "i3*4="); key(e, Qt::Key_Tab); key(e, Qt::Key_Return);
+    keys(e, "@1+1="); key(e, Qt::Key_Tab); key(e, Qt::Key_Return);
+    keys(e, "@-1*2="); key(e, Qt::Key_Tab); key(e, Qt::Key_Return);
+    keys(e, "@+@1="); key(e, Qt::Key_Tab); key(e, Qt::Key_Return);
+    keys(e, "a=@2"); key(e, Qt::Key_Return); keys(e, "a-3="); key(e, Qt::Key_Tab);
+    check(e, "@3 und @-1", "3*4=12\n@1+1=13\n@-1*2=26\n@+@1=38\na=@2\na-3=10");
+    reset(e); keys(e, "i√2"); key(e, Qt::Key_Return); keys(e, "@1^2 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "@ bei = Enter", "√2\n@1^2 =\n= 2");
+
     // Brüche
     reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "3"); key(e, Qt::Key_Down); keys(e, "4");
     key(e, Qt::Key_Tab); keys(e, "+1");

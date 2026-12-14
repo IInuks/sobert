@@ -146,7 +146,9 @@ private:
     bool handleMathEnter();
 
     // --- Mathe ---
-    math::Defs defsBefore(int r) const;
+    math::Defs defsBefore(int r, int depth = 0) const;
+    std::optional<QString> lineValue(int r, int depth = 0) const;   // Ergebnis von Zeile r
+    QString expandRefs(const QString &text, int r, int depth = 0, QString *err = nullptr) const; // @3, @-1, @
     QString liveSuggestion() const;
     QString suggestionExpr(const QString &line) const;
     QString suggestionProblem() const;
