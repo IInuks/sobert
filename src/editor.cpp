@@ -5,6 +5,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QWheelEvent>
 
 namespace {
@@ -761,7 +762,20 @@ void Editor::keyInsert(QKeyEvent *e) {
     QString t = e->text();
     if (t == " " && cfg.spaceExit) {
         // Leertaste: aus Bruch / Hochzahl heraus
-        if (auto end = layout::spaceExit(lines[row], col, lopts())) { col = *end; return; }
+        if (auto end = layout::spaceExit(lines[row], col, lopts())) {
+            QString &l = lines[row];
+            // "2^1+24+" Leertaste -> 2^(1+24)+ : Rechenzeichen am Ende kommt mit heraus
+            if (*end > col && col > 0 && QString("+-*·:/−×").contains(l[col - 1])) {
+                modify();
+                QChar op = l[col - 1];
+                l.remove(col - 1, 1);
+                l.insert(*end - 1, op);
+                col = *end;
+            } else {
+                col = *end;
+            }
+            return;
+        }
     }
     if (normalizeInput(t) == "^" && typeCaret()) return;
     if (!t.isEmpty() && t[0].isPrint() && !(e->modifiers() & Qt::AltModifier)) {
@@ -882,6 +896,7 @@ void Editor::runCommand(const QString &raw) {
     else if (cmd == "h" || cmd == "help" || cmd == "hilfe") { if (onHelp) onHelp(); }
     else if (cmd == "raw" || cmd == "roh") toggleRaw();
     else if (cmd == "einstellungen" || cmd == "set" || cmd == "settings") { if (onSettings) onSettings(); }
+    else if (cmd == "start" || cmd == "startseite") { if (onStart) onStart(); }
     else if (cmd == "bruch") insertFraction();
     else if (cmd == "thema" || cmd == "theme") {
         Settings s = cfg;
@@ -1001,7 +1016,20 @@ std::optional<QString> Editor::lineValue(int r, int depth) const {
         math::NodeP n = math::parse(part);
         if (!n) continue;
         auto p = math::toPoly(n, defs);
-        if (p && p->isConstant()) return math::formatNumber(p->constantValue(), st);
+        if (p && p->isConstant()) {
+            // "√2 = 1.4142": ist die Zahl nur das gerundete Ergebnis der Seite davor,
+            // die Seite davor nehmen (ungerundet)
+            if (k > 0 && QRegularExpression("^-?[0-9]+([.,][0-9]+)?$").match(part).hasMatch()) {
+                QString prev = math::closeBrackets(expandRefs(parts[k - 1].trimmed(), r, depth + 1));
+                if (auto pn = math::parse(prev); pn && !math::toPoly(pn, defs)) {
+                    auto pd = math::toDouble(pn, defs);
+                    QString want = part;
+                    want.replace(',', '.');
+                    if (pd && math::formatApprox(*pd, math::Style{}) == want) continue;
+                }
+            }
+            return math::formatNumber(p->constantValue(), st);
+        }
         if (p) continue; // Variablen ohne Wert
         // nicht exakt (√2, sin 30 …): den Ausdruck selbst einsetzen, damit nichts gerundet wird
         if (auto d = math::toDouble(n, defs)) {
@@ -1087,7 +1115,13 @@ QString Editor::suggestionProblem() const {
     QString refErr;
     expr = expandRefs(expr, row, 0, &refErr);
     if (!refErr.isEmpty()) return "Kein Vorschlag: " + refErr;
-    if (!math::parse(math::closeBrackets(expr), &err)) return "Kein Vorschlag: " + err;
+    if (!math::parse(math::closeBrackets(expr), &err)) {
+        static const QRegularExpression opBeforeClose("[-+*·:/^−×]\\s*\\)");
+        if (auto m = opBeforeClose.match(expr); m.hasMatch())
+            return "Kein Vorschlag: Rechenzeichen vor der Klammer zu („" + m.captured(0) +
+                   "“) – da fehlt eine Zahl";
+        return "Kein Vorschlag: " + err;
+    }
     // Zeichen, die als Variable gelesen werden, aber keine normalen Buchstaben sind
     for (QChar c : expr) {
         bool normal = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c.unicode() >= 0x0370 && c.unicode() <= 0x03FF);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <stdexcept>
 
 namespace math {
@@ -220,11 +221,11 @@ struct Parser {
         NodeP r = unary();
         while (r) {
             QChar c = peek();
-            if (isMulOp(c) || isDivOp(c)) {
+            if (isMulOp(c) || isDivOp(c) || c == QChar(0x2220)) {
                 ++i;
                 NodeP rhs = unary();
                 if (!rhs) return nullptr;
-                r = mk(isMulOp(c) ? Node::Mul : Node::Div, r, rhs);
+                r = mk(c == QChar(0x2220) ? Node::Polar : isMulOp(c) ? Node::Mul : Node::Div, r, rhs);
             } else if (startsAtom(c)) {
                 // implizite Multiplikation: 2a, 3(a+b), ab, 2√3
                 NodeP rhs = power();
@@ -490,6 +491,96 @@ std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
     }
 }
 
+// ---------- Komplexe Zahlen: i (wenn nicht als Variable definiert) und r∠φ ----------
+
+using Cx = std::complex<double>;
+
+static std::optional<Cx> toComplex(const NodeP &n, const Defs &defs) {
+    if (!n) return std::nullopt;
+    auto ok = [](Cx v) -> std::optional<Cx> {
+        if (std::isfinite(v.real()) && std::isfinite(v.imag())) return v;
+        return std::nullopt;
+    };
+    const double toRad = degrees() ? M_PI / 180.0 : 1.0;
+    switch (n->kind) {
+    case Node::Num: return Cx(n->num.toDouble(), 0);
+    case Node::Pi: return Cx(M_PI, 0);
+    case Node::Var: {
+        auto it = defs.find(n->var);
+        if (it != defs.end()) return Cx(it->second.exact ? it->second.r.toDouble() : it->second.d, 0);
+        if (n->var == 'i') return Cx(0, 1);
+        return std::nullopt;
+    }
+    case Node::Neg: {
+        auto a = toComplex(n->a, defs);
+        if (!a) return std::nullopt;
+        return -*a;
+    }
+    case Node::Deg: {
+        auto a = toComplex(n->a, defs);
+        if (!a) return std::nullopt;
+        return degrees() ? *a : *a * (M_PI / 180.0);
+    }
+    case Node::Func: {
+        auto a = toComplex(n->a, defs);
+        if (!a) return std::nullopt;
+        if (n->func == "abs") return Cx(std::abs(*a), 0);
+        if (std::fabs(a->imag()) > 1e-12) return std::nullopt; // Funktionen nur für reelle Zahlen
+        // reelles Argument (auch wenn es i enthält, z.B. sin(i·i)): als Zahl einsetzen
+        Defs x;
+        x['#'] = Value{false, Rational(0), a->real()};
+        auto f = std::make_shared<Node>(*n);
+        f->a = std::make_shared<Node>();
+        f->a->kind = Node::Var;
+        f->a->var = '#';
+        auto d = toDouble(f, x);
+        if (!d) return std::nullopt;
+        return Cx(*d, 0);
+    }
+    default: break;
+    }
+    auto a = toComplex(n->a, defs), b = toComplex(n->b, defs);
+    if (!a || !b) return std::nullopt;
+    switch (n->kind) {
+    case Node::Add: return ok(*a + *b);
+    case Node::Sub: return ok(*a - *b);
+    case Node::Mul: return ok(*a * *b);
+    case Node::Div: if (std::abs(*b) == 0) return std::nullopt; return ok(*a / *b);
+    case Node::Pow: {
+        // ganze Hochzahlen exakt durch Multiplizieren (i^2 = -1 ohne Rundungsrauschen)
+        if (std::fabs(b->imag()) < 1e-12 && std::fabs(b->real() - std::round(b->real())) < 1e-12 &&
+            std::fabs(b->real()) <= 64) {
+            long long k = (long long)std::round(b->real());
+            Cx r(1, 0), base = k < 0 ? Cx(1, 0) / *a : *a;
+            for (long long j = 0; j < std::llabs(k); ++j) r *= base;
+            return ok(r);
+        }
+        return ok(std::pow(*a, *b));
+    }
+    case Node::Root: {
+        if (std::fabs(a->imag()) > 1e-12 || a->real() < 1) return std::nullopt;
+        if (std::fabs(b->imag()) < 1e-12 && b->real() < 0 && std::fabs(a->real() - 2) < 1e-12)
+            return Cx(0, std::sqrt(-b->real())); // √-4 = 2i
+        if (std::fabs(b->imag()) < 1e-12) {
+            auto d = toDouble(n, defs);
+            if (d) return Cx(*d, 0);
+        }
+        return ok(std::pow(*b, 1.0 / a->real()));
+    }
+    case Node::Polar: {
+        if (std::fabs(a->imag()) > 1e-12 || std::fabs(b->imag()) > 1e-12) return std::nullopt;
+        return ok(std::polar(a->real(), b->real() * toRad));
+    }
+    default: return std::nullopt;
+    }
+}
+
+static bool hasNode(const NodeP &n, Node::Kind k, QChar var = QChar()) {
+    if (!n) return false;
+    if (n->kind == k && (var.isNull() || n->var == var)) return true;
+    return hasNode(n->a, k, var) || hasNode(n->b, k, var);
+}
+
 // ---------- Ausgabe ----------
 
 Style detectStyle(const QString &text) {
@@ -654,10 +745,45 @@ std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const S
         if (bare(res) != bare(expr)) return res;
         return formatApprox(v.toDouble(), st); // 10/3 -> 3.3333
     }
+    // komplexe Zahl: i ist die imaginäre Einheit (solange nicht als Variable definiert)
+    bool polar = hasNode(n, Node::Polar);
+    bool imag = !defs.count('i') && hasNode(n, Node::Var, 'i');
+    if (polar || imag) {
+        bool onlyI = true; // außer i keine unbekannten Variablen
+        if (p)
+            for (auto &t : p->terms)
+                for (auto &[v, e] : t.mono)
+                    if (v != 'i') onlyI = false;
+        if (onlyI) {
+            if (auto c = toComplex(n, defs)) {
+                QString cart = formatComplex(*c, st);
+                auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); x.replace("*", "·"); return x; };
+                // schon in der Form a+bi -> Polarform anbieten: 67+76i -> 101.3163∠48.6013
+                if (!polar && bare(cart) == bare(expr)) return formatPolar(*c, st);
+                return cart;
+            }
+        }
+    }
     if (p) return std::nullopt; // Variablen ohne Wert: nicht helfen
     auto d = toDouble(n, defs);
     if (!d) return std::nullopt;
     return formatApprox(*d, st);
+}
+
+QString formatComplex(std::complex<double> c, const Style &st) {
+    double re = std::fabs(c.real()) < 5e-5 ? 0 : c.real();
+    double im = std::fabs(c.imag()) < 5e-5 ? 0 : c.imag();
+    if (im == 0) return formatApprox(re, st);
+    QString sp = st.spaced ? " " : "";
+    QString imAbs = formatApprox(std::fabs(im), st);
+    QString imPart = (imAbs == "1" ? QString() : imAbs) + "i";
+    if (re == 0) return (im < 0 ? "-" : "") + imPart;
+    return formatApprox(re, st) + sp + (im < 0 ? "-" : "+") + sp + imPart;
+}
+
+QString formatPolar(std::complex<double> c, const Style &st) {
+    double ang = std::arg(c) / (degrees() ? M_PI / 180.0 : 1.0);
+    return formatApprox(std::abs(c), st) + QString(QChar(0x2220)) + formatApprox(ang, st);
 }
 
 std::optional<std::pair<QChar, Value>> definition(const QString &lineIn, const Defs &defs) {

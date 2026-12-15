@@ -58,6 +58,7 @@ public:
     std::function<void()> onHelp;
     std::function<void()> onCharMenu;
     std::function<void()> onSettings;
+    std::function<void()> onStart;
 
 signals:
     void modifiedChanged(bool);

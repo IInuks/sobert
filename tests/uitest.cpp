@@ -150,6 +150,8 @@ int main(int argc, char **argv) {
     check(e, "Tab aus Hochzahl", "2^(3)+1");
     reset(e); keys(e, "ia b ^2");
     check(e, "^ nach Leerzeichen bleibt ^", "a b ^2");
+    reset(e); keys(e, "i√(2^1+24+ 2/"); key(e, Qt::Key_Tab); keys(e, "45="); key(e, Qt::Key_Tab);
+    check(e, "Rechenzeichen am Ende kommt mit aus der Hochzahl", "√(2^(1+24)+(2)/(45))=5792.6188");
     // Leertaste aus Bruch
     reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "4 +1");
     check(e, "Leertaste aus Bruch", "(1)/(4)+1");
@@ -202,6 +204,13 @@ int main(int argc, char **argv) {
     keys(e, "ggrX"); check(e, "r", "X\na\nb");
     keys(e, "G/a"); key(e, Qt::Key_Return); keys(e, "x"); check(e, "/suche", "X\n\nb");
     keys(e, "u");
+
+    // komplexe Zahlen / Polarform
+    reset(e); keys(e, "i67+76i="); key(e, Qt::Key_Tab);
+    check(e, "a+bi -> Polarform", "67+76i=101.3163∠48.6013");
+    e.setText("√(67^(2)+76^(2)) = 101.3163\narctan((76)/(67))=48.6013");
+    keys(e, "Go@1∠@2="); key(e, Qt::Key_Tab);
+    check(e, "@1∠@2 ungerundet", "√(67^(2)+76^(2)) = 101.3163\narctan((76)/(67))=48.6013\n@1∠@2=67+76i");
 
     // Screenshot mit Mathe-Darstellung
     for (const char *t : {"Weiß", "Karopapier", "Tafel"}) {

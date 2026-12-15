@@ -98,6 +98,15 @@ int main() {
     ev("∛(-8)", "-2");
     ev("5", "<keins>");
     ev("1/0", "<keins>");
+    // komplexe Zahlen / Polarform
+    ev("101.3163∠48.6013", "66.9999+76i"); // gerundete Eingabe
+    ev("67+76i", "101.3163∠48.6013");
+    ev("2∠90", "2i");
+    ev("(2+3i)(1-i)", "5+i");
+    ev("i^2", "-1");
+    ev("abs(3+4i)", "5");
+    ev("1∠0+1∠90", "1+i");
+    ev("2i+ab", "<keins>");
 
     tr("a+b=7", "-b", "a=7-b");
     tr("a + b = 7", "-b", "a = 7 - b");

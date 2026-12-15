@@ -1,5 +1,6 @@
 #include "charmenu.h"
 #include "editor.h"
+#include "startscreen.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -16,6 +17,7 @@
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
@@ -108,6 +110,7 @@ static QString commandsHtml() {
         {":wq  :x", "speichern und beenden"},
         {":e datei.txt", "Datei öffnen (:e ohne Namen = Dialog)"},
         {":neu", "neues leeres Dokument"},
+        {":start", "zurück zur Startseite (zuletzt bearbeitete Dateien, Ordner)"},
         {":12", "zu Zeile 12 springen"},
         {":@3  :@-1", "Ergebnis von Zeile 3 / der Zeile darüber als Zahl einfügen"},
         {":vars", "alle definierten Variablen zeigen"},
@@ -371,13 +374,22 @@ public:
 class MainWindow : public QMainWindow {
 public:
     MainWindow() {
-        ed = new Editor(this);
-        setCentralWidget(ed);
-        resize(900, 650);
+        stack = new QStackedWidget(this);
+        ed = new Editor(stack);
+        start = new StartScreen(stack);
+        stack->addWidget(start);
+        stack->addWidget(ed);
+        setCentralWidget(stack);
+        resize(980, 680);
+        start->onOpen = [this](const QString &p) { if (maybeSave()) open(p, true); };
+        start->onNew = [this] { if (maybeSave()) newDoc(true); };
+        start->onOpenDialog = [this] { if (maybeSave()) open({}, true); };
+        start->onQuit = [this] { close(); };
 
         auto *file = menuBar()->addMenu("&Datei");
         file->addAction("&Neu   (:neu)", QKeySequence::New, this, [this] { newDoc(false); });
         file->addAction("Ö&ffnen…   (:e)", QKeySequence::Open, this, [this] { open({}, false); });
+        file->addAction("S&tartseite   (:start)", QKeySequence("Ctrl+Shift+H"), this, [this] { showStart(); });
         file->addAction("&Speichern   (:w)", QKeySequence::Save, this, [this] { save({}); });
         file->addAction("Speichern &unter…", QKeySequence::SaveAs, this, [this] { saveAs(); });
         file->addSeparator();
@@ -426,6 +438,7 @@ public:
         ed->onHelp = [this] { showHelp(); };
         ed->onCharMenu = [this] { charMenu(); };
         ed->onSettings = [this] { settings(); };
+        ed->onStart = [this] { showStart(); };
         ed->setSettings(SettingsDialog::load());
         applyTheme();
         connect(ed, &Editor::settingsChanged, this, [this] {
@@ -453,6 +466,7 @@ public:
             if (!QFileInfo::exists(p)) {
                 ed->setText({});
                 setPath(p);
+                showEditor();
                 ed->message("Neue Datei: " + p);
                 return true;
             }
@@ -461,25 +475,54 @@ public:
         }
         ed->setText(QString::fromUtf8(f.readAll()));
         setPath(p);
+        StartScreen::addRecent(p);
+        showEditor();
         ed->message(QString("„%1“ geöffnet, %2 Zeilen").arg(QFileInfo(p).fileName()).arg(ed->lineList().size()));
         return true;
     }
 
 protected:
     void closeEvent(QCloseEvent *e) override {
-        if (forceQuit || !ed->isModified()) { e->accept(); return; }
-        auto r = QMessageBox::question(this, "Ungespeichert", "Änderungen speichern?",
-                                       QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-        if (r == QMessageBox::Save ? save({}) : r == QMessageBox::Discard) e->accept();
+        if (forceQuit || maybeSave()) e->accept();
         else e->ignore();
     }
 
+public:
+    void showStart() {
+        start->setTheme(themeByName(ed->settings().theme));
+        start->refresh();
+        stack->setCurrentWidget(start);
+        start->focusFirst();
+        setWindowTitle("sobert");
+    }
+
 private:
+    QStackedWidget *stack;
+    StartScreen *start;
     Editor *ed;
     QString path;
+
+    void showEditor() {
+        stack->setCurrentWidget(ed);
+        ed->setFocus();
+        updateTitle();
+    }
+
+    // ungespeicherte Änderungen? -> fragen. false = abbrechen
+    bool maybeSave() {
+        if (!ed->isModified()) return true;
+        auto r = QMessageBox::question(this, "Ungespeichert", "Änderungen speichern?",
+                                       QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+        if (r == QMessageBox::Save) return save({});
+        return r == QMessageBox::Discard;
+    }
     bool forceQuit = false;
 
-    void applyTheme() { setStyleSheet(themeByName(ed->settings().theme).menuSheet()); }
+    void applyTheme() {
+        const Theme &t = themeByName(ed->settings().theme);
+        setStyleSheet(t.menuSheet());
+        start->setTheme(t);
+    }
 
     static QString expand(QString p) {
         if (p.startsWith("~/")) p = QDir::homePath() + p.mid(1);
@@ -494,7 +537,7 @@ private:
 
     void updateTitle() {
         QString name = path.isEmpty() ? "Unbenannt" : QFileInfo(path).fileName();
-        setWindowTitle((ed->isModified() ? "• " : "") + name + " – notepad");
+        setWindowTitle((ed->isModified() ? "• " : "") + name + " – sobert");
     }
 
     void newDoc(bool force) {
@@ -504,6 +547,7 @@ private:
         }
         ed->setText({});
         setPath({});
+        showEditor();
     }
 
     bool save(const QString &target) {
@@ -520,6 +564,7 @@ private:
         f.write((ed->text() + "\n").toUtf8());
         f.close();
         setPath(p);
+        StartScreen::addRecent(p);
         ed->setModified(false);
         ed->message(QString("„%1“ gespeichert, %2 Zeilen").arg(QFileInfo(p).fileName()).arg(ed->lineList().size()));
         updateTitle();
@@ -553,11 +598,18 @@ private:
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    app.setApplicationName("notepad");
-    app.setOrganizationName("notepad");
-    app.setDesktopFileName("notepad");
+    app.setApplicationName("sobert");
+    app.setOrganizationName("sobert");
+    app.setDesktopFileName("sobert");
+    {
+        // Einstellungen vom alten Namen "notepad" übernehmen
+        QSettings now, old("notepad", "notepad");
+        if (now.allKeys().isEmpty())
+            for (const QString &k : old.allKeys()) now.setValue(k, old.value(k));
+    }
     MainWindow w;
     if (argc > 1) w.open(QString::fromLocal8Bit(argv[1]), true);
+    else w.showStart();
     w.show();
     return app.exec();
 }

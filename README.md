@@ -1,0 +1,26 @@
+# sobert
+
+Ein Notizblock zum Mathe-Lernen (C++17 / Qt 6). Er hilft nur ein bisschen: Zahlen werden
+ausgerechnet, Gleichungen löst du selbst.
+
+- `1+1=` → das Ergebnis erscheint grau, **Tab** übernimmt es
+- `a+b=7 | -b` **Enter** → nächste Zeile schlägt `a=7-b` vor (Umformen)
+- echte Brüche (**Strg+B**, oder `3/` + Tab), Wurzeln `√ ∛ √[n]()`, Hochzahlen mit `^`
+  (**Leertaste** springt aus Bruch und Hochzahl heraus)
+- Funktionen `sin cos tan ln log …` (Grad oder Bogenmaß), komplexe Zahlen `3+4i`, Polarform `5∠53.13`
+- Variablen (`a=10` gilt für alle Zeilen darunter), `@3` = Ergebnis von Zeile 3
+- `12..` hinter einem Ergebnis unterstreicht es doppelt, **Alt+↑↓** springt durch die Ergebnisse
+- Vim-Tasten (Normal-/Einfüge-/Auswahlmodus, `:w`, `:q`, `dd`, `ciw` …)
+- Startseite mit zuletzt bearbeiteten Dateien, Farbthemen (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia)
+
+**F1** im Programm zeigt alle Tasten und Befehle.
+
+## Bauen und starten
+
+Braucht Qt 6 (`qmake6`) und einen C++17-Compiler.
+
+```sh
+./run.sh            # bauen und starten
+./run.sh datei.txt  # Datei direkt öffnen
+./run-tests.sh      # Tests (Mathe-Engine + Tastatur-Test, offscreen)
+```

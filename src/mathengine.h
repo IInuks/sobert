@@ -5,6 +5,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <complex>
 #include <map>
 #include <memory>
 #include <optional>
@@ -49,7 +50,7 @@ struct Poly {
 struct Node;
 using NodeP = std::shared_ptr<Node>;
 struct Node {
-    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root, Func, Deg } kind;
+    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root, Func, Deg, Polar } kind; // Polar: a∠b
     QString func;   // Func: sin, cos, …
     Rational num;   // Num
     QChar var;      // Var
@@ -78,6 +79,8 @@ QString format(const Poly &p, const Style &st);
 QString formatNumber(Rational r, const Style &st);
 QString formatApprox(double v, const Style &st);
 Style detectStyle(const QString &text);
+QString formatComplex(std::complex<double> c, const Style &st); // 67+76i
+QString formatPolar(std::complex<double> c, const Style &st);   // 101.3163∠48.6013
 
 // "1 + 1" -> "2", "a*2" -> "20" (mit a=10), "√2" -> "≈ 1.4142".
 // Nur wenn sich nach Einsetzen eine Zahl ergibt.
