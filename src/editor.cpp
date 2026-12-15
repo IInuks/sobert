@@ -717,6 +717,11 @@ void Editor::keyInsert(QKeyEvent *e) {
             }
             insertText(g);
             pendingRow = -1;
+        } else if (auto tv = tokenValue()) {
+            // @2 / Variable vor dem Cursor durch den Wert ersetzen
+            modify();
+            lines[row].replace(tv->first, col - tv->first, tv->second);
+            col = tv->first + tv->second.size();
         } else if (fracOffer()) {
             acceptFrac();
         } else if (auto end = layout::structureEnd(lines[row], col, lopts())) {
@@ -1509,12 +1514,79 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
             return;
         }
         p.drawText(QPointF(x + 1, base), g);
+    } else if (auto tv = tokenValue()) {
+        QFont f = fnt;
+        f.setPointSizeF(fnt.pointSizeF() * 0.8);
+        p.setFont(f);
+        p.drawText(QPointF(x + 5, base), "→ " + tv->second + "  (Tab)");
     } else if (fracOffer()) {
         QFont f = fnt;
         f.setPointSizeF(fnt.pointSizeF() * 0.75);
         p.setFont(f);
         p.drawText(QPointF(x + 6, base), "Tab ⇒ Bruch");
     }
+}
+
+void Editor::startEditing(bool atEnd) {
+    if (!cfg.startInsert) return;
+    if (atEnd) {
+        row = lines.size() - 1;
+        if (!lines[row].isEmpty()) {   // in eine neue Zeile unter dem Rest
+            lines << QString();
+            ++row;
+        }
+        col = 0;
+    }
+    setMode(Insert);
+    ensureVisible();
+    update();
+}
+
+// Direkt vor dem Cursor steht @2 / @-1 / @ oder eine definierte Variable -> ihr Wert
+std::optional<std::pair<int, QString>> Editor::tokenValue() const {
+    if (mode_ != Insert || col == 0 || pickRow >= 0) return std::nullopt;
+    const QString &s = lines[row];
+    if (col < s.size() && (s[col].isLetterOrNumber() || s[col] == '_')) return std::nullopt;
+    auto number = [this](const QString &v, int r) -> QString {
+        // nicht exakte Werte (√2) als gerundete Zahl
+        if (auto n = math::parse(v); n && !math::toPoly(n, defsBefore(r)))
+            if (auto d = math::toDouble(n, defsBefore(r))) return math::formatApprox(*d, math::Style{});
+        return v;
+    };
+    auto wrap = [&](int start, QString v) {
+        // negative Zahl hinter einem Rechenzeichen in Klammern: 2·(-4)
+        int k = start - 1;
+        while (k >= 0 && s[k] == ' ') --k;
+        if (v.startsWith('-') && k >= 0 && s[k] != '(' && s[k] != '=' && s[k] != '|') v = "(" + v + ")";
+        return std::make_pair(start, v);
+    };
+    // @2 / @-1 / @
+    int k = col;
+    while (k > 0 && s[k - 1].isDigit()) --k;
+    int digitsStart = k;
+    if (k > 0 && (s[k - 1] == '-' || s[k - 1] == QChar(0x2212)) && k - 1 > 0 && s[k - 2] == '@' && digitsStart < col) --k;
+    if (k > 0 && s[k - 1] == '@') {
+        int at = k - 1;
+        QString ref = s.mid(at, col - at);
+        QString num = ref.mid(1);
+        int target = num.isEmpty() ? row - 1 : (num.startsWith('-') || num.startsWith(QChar(0x2212))) ? row - num.mid(1).toInt() : num.toInt() - 1;
+        if (target < 0 || target >= lines.size() || target == row) return std::nullopt;
+        auto v = lineValue(target);
+        if (!v) return std::nullopt;
+        return wrap(at, number(*v, target));
+    }
+    // Variable: einzelner Buchstabe, nicht Teil eines Wortes
+    QChar c = s[col - 1];
+    if (!c.isLetter() || (col >= 2 && s[col - 2].isLetter())) return std::nullopt;
+    math::Defs d = defsBefore(row);
+    auto it = d.find(c);
+    if (it == d.end()) return std::nullopt;
+    // nicht in der eigenen Definition "a=…" links vom =
+    if (!s.left(col - 1).contains('=') && s.mid(col).trimmed().startsWith('=')) return std::nullopt;
+    math::Style st;
+    st.fracParens = true;
+    QString v = it->second.exact ? math::formatNumber(it->second.r, st) : math::formatApprox(it->second.d, st);
+    return wrap(col - 1, v);
 }
 
 void Editor::paintEvent(QPaintEvent *) {

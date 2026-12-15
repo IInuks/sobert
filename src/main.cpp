@@ -88,6 +88,7 @@ static QString keysHtml() {
     });
     h += table("Einfügemodus", {
         {"Tab", "grauen Vorschlag annehmen · nach 3/ einen Bruch machen · in Bruch/Wurzel/Hochzahl: dahinter springen"},
+        {"Tab nach @2 / a", "@2, @-1 oder eine definierte Variable durch ihren Wert ersetzen (grau: → 12)"},
         {"^", "öffnet eine Hochzahl: 2^3 Leertaste +4 → 2³+4"},
         {"Leertaste", "in Bruch oder Hochzahl: dahinter springen (sonst Leerzeichen)"},
         {"Alt+↑  Alt+↓", "Ergebnis einer anderen Zeile grau vorschlagen (↑ = darüber), nochmal drücken = nächstes, Tab fügt ein, Esc bricht ab"},
@@ -152,7 +153,9 @@ Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> z
 <p><code>@3</code> ist das Ergebnis von Zeile 3, <code>@-1</code> das der Zeile darüber,
 <code>@-2</code> zwei darüber (passt zu den relativen Zeilennummern links), <code>@</code> allein = Zeile darüber.<br>
 Als Befehl: <code>:@3</code> im Normalmodus fügt das Ergebnis von Zeile 3 als Zahl hinter dem Cursor ein.<br>
-Beispiel: Zeile 1 <code>3·4=12</code>, dann <code>@1+1=</code> → <code>13</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
+Beispiel: Zeile 1 <code>3·4=12</code>, dann <code>@1+1=</code> → <code>13</code>.
+Direkt nach <code>@1</code> steht grau <code>→ 12 (Tab)</code>: <b>Tab</b> ersetzt <code>@1</code> durch die Zahl.
+Das geht genauso mit Variablen: nach <code>a</code> (mit <code>a=10</code> darüber) macht Tab daraus <code>10</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
 Das Ergebnis einer Zeile ist die letzte Seite, die sich ausrechnen lässt. Nicht exakte Werte wie √2
 werden ungerundet weitergegeben.</p>
 
@@ -296,6 +299,7 @@ public:
         add(lay, "Winkel in Grad   (aus = Bogenmaß)   sin(30) = 0.5", &Editor::Settings::degrees, c);
         add(lay, "^ öffnet eine Hochzahl zum Reinschreiben   (2^3 Leertaste +4 → 2³+4)", &Editor::Settings::expMode, c);
         add(lay, "Leertaste springt aus Bruch und Hochzahl heraus", &Editor::Settings::spaceExit, c);
+        add(lay, "Im Einfügemodus starten   (geöffnete Datei: neue Zeile am Ende)", &Editor::Settings::startInsert, c);
         add(lay, "Alt+↑↓ bietet nur doppelt unterstrichene Ergebnisse an   (aus = alle Ergebnisse)",
             &Editor::Settings::jumpMarked, c);
         lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
@@ -350,6 +354,7 @@ public:
         q.setValue("expMode", s.expMode);
         q.setValue("spaceExit", s.spaceExit);
         q.setValue("jumpMarked", s.jumpMarked);
+        q.setValue("startInsert", s.startInsert);
         q.setValue("theme", s.theme);
     }
     static Editor::Settings load() {
@@ -366,6 +371,7 @@ public:
         s.expMode = q.value("expMode", s.expMode).toBool();
         s.spaceExit = q.value("spaceExit", s.spaceExit).toBool();
         s.jumpMarked = q.value("jumpMarked", s.jumpMarked).toBool();
+        s.startInsert = q.value("startInsert", s.startInsert).toBool();
         s.theme = themeByName(q.value("theme", s.theme).toString()).name;
         return s;
     }
@@ -469,6 +475,7 @@ public:
                 ed->setText({});
                 setPath(p);
                 showEditor();
+                ed->startEditing(false);
                 ed->message("Neue Datei: " + p);
                 return true;
             }
@@ -479,6 +486,7 @@ public:
         setPath(p);
         StartScreen::addRecent(p);
         showEditor();
+        ed->startEditing(true);
         ed->message(QString("„%1“ geöffnet, %2 Zeilen").arg(QFileInfo(p).fileName()).arg(ed->lineList().size()));
         return true;
     }
@@ -550,6 +558,7 @@ private:
         ed->setText({});
         setPath({});
         showEditor();
+        ed->startEditing(false);
     }
 
     bool save(const QString &target) {

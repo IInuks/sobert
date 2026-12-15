@@ -26,6 +26,7 @@ public:
         bool degrees = true;       // sin/cos/tan in Grad (sonst Bogenmaß)
         bool expMode = true;       // ^ öffnet eine Hochzahl ^() zum Reinschreiben
         bool spaceExit = true;     // Leertaste springt aus Bruch/Hochzahl
+        bool startInsert = true;   // nach Öffnen/Neu im Einfügemodus (Datei: am Ende)
         bool jumpMarked = true;    // Alt+↑↓: nur doppelt unterstrichene Ergebnisse (sonst alle)
         QString theme = "Dunkel";
     };
@@ -43,6 +44,7 @@ public:
 
     void insertSnippet(const QString &text, int cursorBack);
     void insertFraction() { insertSnippet("()/()", 4); }
+    void startEditing(bool atEnd);   // je nach Einstellung in den Einfügemodus
     void setSettings(const Settings &s);
     const Settings &settings() const { return cfg; }
     void zoom(int delta);
@@ -187,6 +189,7 @@ private:
     double cursorX() const;
     void drawGhost(QPainter &p, double x, double base) const;
     bool fracOffer() const;
+    std::optional<std::pair<int, QString>> tokenValue() const; // @2 / a vor dem Cursor -> (Anfang, Wert)
     void acceptFrac();
     int colAtX(int r, double x) const;
     void ensureVisible();

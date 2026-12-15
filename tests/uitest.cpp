@@ -177,6 +177,30 @@ int main(int argc, char **argv) {
     check(e, "alle Ergebnisse: 12 auch", "1+1=2..\ntext\n3*4=12\nx=5..\n7+5+2+1+12");
     { Editor::Settings s = e.settings(); s.jumpMarked = true; e.setSettings(s); }
     key(e, Qt::Key_Escape);
+    // Tab nach @2 / Variable setzt den Wert ein
+    e.setText("3*4=12\na=10\n√2");
+    keys(e, "Go@1"); key(e, Qt::Key_Tab); keys(e, "+@-2"); key(e, Qt::Key_Tab); keys(e, "+a"); key(e, Qt::Key_Tab);
+    keys(e, "+@"); key(e, Qt::Key_Tab);
+    check(e, "Tab ersetzt @1, @-2, a, @", "3*4=12\na=10\n√2\n12+10+10+1.4142");
+    key(e, Qt::Key_Escape);
+    e.setText("b=-4");
+    keys(e, "Go2*b"); key(e, Qt::Key_Tab);
+    check(e, "negative Variable in Klammern", "b=-4\n2*(-4)");
+    key(e, Qt::Key_Escape);
+    e.setText("a=3");
+    keys(e, "Gosina"); key(e, Qt::Key_Tab);
+    check(e, "kein Wert in einem Wort (sina) -> Tab = Leerzeichen", "a=3\nsina    ");
+    key(e, Qt::Key_Escape);
+    e.setText("a=3");
+    keys(e, "Goa"); key(e, Qt::Key_Tab);
+    check(e, "a am Zeilenanfang wird 3", "a=3\n3");
+    key(e, Qt::Key_Escape);
+    e.setText("a=3");
+    e.startEditing(true);
+    printf("%s startEditing: Einfügemodus in neuer Zeile (Zeile %d, Modus %d)\n",
+           e.mode() == Editor::Insert && e.cursorRow() == 1 ? "ok  " : "FAIL", e.cursorRow() + 1, int(e.mode()));
+    if (!(e.mode() == Editor::Insert && e.cursorRow() == 1)) ++fails;
+    key(e, Qt::Key_Escape);
     e.setText("x=12..");
     keys(e, "A"); key(e, Qt::Key_Backspace);
     check(e, "Backspace am Ende löscht vor den ..", "x=1..");
