@@ -47,4 +47,12 @@ std::optional<int> fracJump(const QString &line, int pos, bool down, const Optio
 // Cursor in Bruch/Wurzel/Hochzahl -> Position direkt dahinter
 std::optional<int> structureEnd(const QString &line, int pos, const Options &opt);
 
+// Cursor in Zähler/Nenner eines Bruchs oder in einer Hochzahl -> Position dahinter
+// (für die Leertaste; nichts, wenn der Cursor schon am Ende steht)
+std::optional<int> spaceExit(const QString &line, int pos, const Options &opt);
+
+// Zeile endet auf ".." hinter einem Ergebnis (x = 12..) -> doppelt unterstrichen
+bool hasResultMark(const QString &line);
+QString stripResultMark(const QString &line);
+
 } // namespace layout

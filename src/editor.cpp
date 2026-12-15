@@ -8,16 +8,12 @@
 #include <QWheelEvent>
 
 namespace {
-const QColor BG("#1e1f24"), FG("#d7dae0"), GUTTER("#5c6370"), GUTTER_CUR("#e5c07b"),
-    CURLINE("#25272e"), SEL("#3e4a5e"), CURSOR("#e6e6e6"), STATUS_BG("#2a2d34"),
-    MATH_FG("#e2e6ee"), ERR("#e06c75"), HINT("#7f8794");
-
-QColor modeColor(Editor::Mode m) {
+QColor modeColor(Editor::Mode m, const Theme &t) {
     switch (m) {
-    case Editor::Insert: return QColor("#98c379");
-    case Editor::Visual: case Editor::VisualLine: return QColor("#c678dd");
-    case Editor::Command: case Editor::Search: return QColor("#e5c07b");
-    default: return QColor("#61afef");
+    case Editor::Insert: return t.modeInsert;
+    case Editor::Visual: case Editor::VisualLine: return t.modeVisual;
+    case Editor::Command: case Editor::Search: return t.modeCmd;
+    default: return t.modeNormal;
     }
 }
 
@@ -420,6 +416,13 @@ void Editor::keyPressEvent(QKeyEvent *e) {
     if (ctrl && e->key() == Qt::Key_B) { insertFraction(); return; }
     if (ctrl && e->key() == Qt::Key_Comma) { if (onSettings) onSettings(); return; }
     if (ctrl && e->key() == Qt::Key_S) { if (onSave) onSave({}); update(); return; }
+    if ((e->modifiers() & Qt::AltModifier) && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) &&
+        mode_ != Command && mode_ != Search) {
+        jumpResult(e->key() == Qt::Key_Down ? 1 : -1);
+        ensureVisible();
+        update();
+        return;
+    }
 
     switch (mode_) {
     case Normal: keyNormal(e); break;
@@ -719,6 +722,12 @@ void Editor::keyInsert(QKeyEvent *e) {
         if (col > 0) {
             modify();
             const QString &ln = lines[row];
+            // leere Hochzahl ^() ganz löschen
+            if (col >= 2 && ln.mid(col - 2, 3) == "^()") {
+                lines[row].remove(col - 2, 3);
+                col -= 2;
+                return;
+            }
             // leeres Klammerpaar () zusammen löschen
             bool pair = cfg.autoClose && col < ln.size() &&
                         ((ln[col - 1] == '(' && ln[col] == ')') || (ln[col - 1] == '[' && ln[col] == ']'));
@@ -750,6 +759,11 @@ void Editor::keyInsert(QKeyEvent *e) {
     default: break;
     }
     QString t = e->text();
+    if (t == " " && cfg.spaceExit) {
+        // Leertaste: aus Bruch / Hochzahl heraus
+        if (auto end = layout::spaceExit(lines[row], col, lopts())) { col = *end; return; }
+    }
+    if (normalizeInput(t) == "^" && typeCaret()) return;
     if (!t.isEmpty() && t[0].isPrint() && !(e->modifiers() & Qt::AltModifier)) {
         const QString &ln = lines[row];
         QChar next = col < ln.size() ? ln[col] : QChar();
@@ -869,6 +883,25 @@ void Editor::runCommand(const QString &raw) {
     else if (cmd == "raw" || cmd == "roh") toggleRaw();
     else if (cmd == "einstellungen" || cmd == "set" || cmd == "settings") { if (onSettings) onSettings(); }
     else if (cmd == "bruch") insertFraction();
+    else if (cmd == "thema" || cmd == "theme") {
+        Settings s = cfg;
+        if (arg.isEmpty()) {
+            s.theme = themes()[(themeIndex(cfg.theme) + 1) % themes().size()].name;
+        } else {
+            bool found = false;
+            for (auto &t : themes())
+                if (t.name.startsWith(arg, Qt::CaseInsensitive)) { s.theme = t.name; found = true; break; }
+            if (!found) {
+                QStringList names;
+                for (auto &t : themes()) names << t.name;
+                message("Themen: " + names.join(", "), true);
+                return;
+            }
+        }
+        setSettings(s);
+        emit settingsChanged();
+        message("Thema: " + s.theme + "   (:thema wechselt weiter)");
+    }
     else if (cmd == "zeichen" || cmd == "z") { if (onCharMenu) onCharMenu(); }
     else if (cmd == "vars" || cmd == "variablen") {
         math::Defs d = defsBefore(lines.size());
@@ -883,7 +916,9 @@ void Editor::runCommand(const QString &raw) {
 void Editor::inputMethodEvent(QInputMethodEvent *e) {
     QString t = e->commitString();
     if (!t.isEmpty()) {
-        if (mode_ == Insert) { modify(); insertText(normalizeInput(t)); }
+        if (mode_ == Insert) {
+            if (!(normalizeInput(t) == "^" && typeCaret())) { modify(); insertText(normalizeInput(t)); }
+        }
         else if (mode_ == Command || mode_ == Search) cmdline += t;
         ensureVisible();
         update();
@@ -942,7 +977,7 @@ void Editor::toggleRaw() {
 math::Defs Editor::defsBefore(int r, int depth) const {
     math::Defs d;
     for (int i = 0; i < std::min(r, int(lines.size())); ++i) {
-        const QString &l = lines[i];
+        const QString l = layout::stripResultMark(lines[i]);
         QString line = (depth < 6 && l.contains('@')) ? expandRefs(l, i, depth + 1) : l;
         if (auto def = math::definition(line, d)) d[def->first] = def->second;
     }
@@ -952,7 +987,7 @@ math::Defs Editor::defsBefore(int r, int depth) const {
 // Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt
 std::optional<QString> Editor::lineValue(int r, int depth) const {
     if (r < 0 || r >= lines.size() || depth > 6) return std::nullopt;
-    QString line = lines[r];
+    QString line = layout::stripResultMark(lines[r]);
     int bar = line.indexOf('|');
     if (bar >= 0) line = line.left(bar);
     QStringList parts = line.split('=');
@@ -1149,6 +1184,72 @@ bool Editor::handleMathEnter() {
     return true;
 }
 
+// ^ öffnet eine Hochzahl: 2^ -> 2^(|), Leertaste/Tab geht wieder heraus
+bool Editor::typeCaret() {
+    if (!cfg.expMode || col == 0) return false;
+    const QString &s = lines[row];
+    int bar = s.indexOf('|');
+    if (bar >= 0 && bar < col) return false; // Umformung "| ^2" bleibt wie getippt
+    QChar b = s[col - 1];
+    bool base = b.isLetterOrNumber() || b == ')' || b == ']' || b == QChar(0x00B2) || b == QChar(0x00B3) ||
+                b == QChar(0x00B0);
+    if (!base || (col < s.size() && s[col] == '(')) return false;
+    modify();
+    insertText("^()");
+    --col;
+    return true;
+}
+
+int Editor::resultCol(int r) const {
+    QString l = layout::stripResultMark(lines[r]);
+    int bar = l.indexOf('|');
+    if (bar >= 0) l = l.left(bar);
+    int eq = l.lastIndexOf('=');
+    if (eq < 0) return -1;
+    int c = eq + 1;
+    while (c < l.size() && l[c].isSpace()) ++c;
+    return c < l.size() ? c : -1;
+}
+
+void Editor::jumpResult(int dir) {
+    auto isResult = [this](int r) {
+        int c = resultCol(r);
+        if (c < 0) return false;
+        if (layout::hasResultMark(lines[r])) return true;
+        if (cfg.jumpMarked) return false;
+        QString l = layout::stripResultMark(lines[r]);
+        int bar = l.indexOf('|');
+        QString rhs = l.mid(c, bar >= 0 ? bar - c : -1).trimmed();
+        if (math::looksLikeText(rhs)) return false;
+        math::NodeP n = math::parse(math::closeBrackets(expandRefs(rhs, r)));
+        if (!n) return false;
+        math::Defs d = defsBefore(r);
+        auto p = math::toPoly(n, d);
+        return (p && p->isConstant()) || (!p && math::toDouble(n, d));
+    };
+    std::vector<int> hits;
+    for (int r = 0; r < lines.size(); ++r)
+        if (isResult(r)) hits.push_back(r);
+    QString what = cfg.jumpMarked ? "doppelt unterstrichene Ergebnisse" : "Ergebnisse";
+    if (hits.empty()) {
+        message(cfg.jumpMarked ? "Keine doppelt unterstrichenen Ergebnisse (12.. hinter ein Ergebnis schreiben)"
+                               : "Keine Ergebnisse gefunden");
+        return;
+    }
+    int idx = -1;
+    if (dir > 0) {
+        for (size_t k = 0; k < hits.size(); ++k) if (hits[k] > row) { idx = int(k); break; }
+        if (idx < 0) idx = 0;
+    } else {
+        for (int k = int(hits.size()) - 1; k >= 0; --k) if (hits[k] < row) { idx = k; break; }
+        if (idx < 0) idx = int(hits.size()) - 1;
+    }
+    row = hits[idx];
+    col = resultCol(row);
+    clampCursor();
+    message(QString("%1 %2 von %3   (Alt+↑↓)").arg(what.left(1).toUpper() + what.mid(1)).arg(idx + 1).arg(hits.size()));
+}
+
 // ================= Zeichnen =================
 
 bool Editor::isRaw(int r) const {
@@ -1172,6 +1273,7 @@ layout::BoxP Editor::boxFor(int r) const {
 
 void Editor::setSettings(const Settings &s) {
     cfg = s;
+    thm = &themeByName(s.theme);
     math::setDegrees(s.degrees);
     layoutCache.clear();
     clampCursor();
@@ -1298,8 +1400,8 @@ void Editor::ensureVisible() {
 }
 
 void Editor::drawGhost(QPainter &p, double x, double base) const {
-    QColor gc = FG;
-    gc.setAlphaF(0.38);
+    QColor gc = thm->fg;
+    gc.setAlphaF(thm->light ? 0.42 : 0.38);
     p.setPen(gc);
     QString g = ghost();
     if (!g.isEmpty()) {
@@ -1314,6 +1416,10 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
 }
 
 void Editor::paintEvent(QPaintEvent *) {
+    const Theme &T = *thm;
+    const QColor &BG = T.bg, &FG = T.fg, &GUTTER = T.gutter, &GUTTER_CUR = T.gutterCur, &CURLINE = T.curLine,
+                 &SEL = T.sel, &CURSOR = T.cursor, &STATUS_BG = T.statusBg, &MATH_FG = T.mathFg, &ERR = T.err,
+                 &HINT = T.hint;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
@@ -1321,6 +1427,20 @@ void Editor::paintEvent(QPaintEvent *) {
     QFontMetricsF fm(fnt);
     double gw = gutterWidth();
     double th = textHeight();
+    // Karo-Raster (Thema "Karopapier")
+    auto drawGrid = [&](const QRectF &area) {
+        if (!T.grid.isValid()) return;
+        double step = std::round(fm.height() * 0.62);
+        p.save();
+        p.setClipRect(area);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.setPen(QPen(T.grid, 1));
+        for (double gx = gw + 2; gx < width(); gx += step) p.drawLine(QPointF(gx, area.top()), QPointF(gx, area.bottom()));
+        for (double gy = 0; gy < th; gy += step)
+            if (gy >= area.top() - step && gy <= area.bottom()) p.drawLine(QPointF(gw + 2, gy), QPointF(width(), gy));
+        p.restore();
+    };
+    drawGrid(QRectF(gw, 0, width() - gw, th));
     double x0 = gw + 8 - hOffset;
 
     Pos selA = anchor, selB{row, col};
@@ -1331,7 +1451,12 @@ void Editor::paintEvent(QPaintEvent *) {
     for (int r = topLine; r < lines.size() && y < th; ++r) {
         double h = lineHeight(r);
         double base = y + lineAscent(r);
-        if (r == row) p.fillRect(QRectF(0, y, width(), h), CURLINE);
+        if (r == row && CURLINE != BG) {
+            QColor cl = CURLINE;
+            if (T.grid.isValid()) cl.setAlphaF(0.6);
+            p.fillRect(QRectF(0, y, width(), h), cl);
+            drawGrid(QRectF(gw, y, width() - gw, h));
+        }
 
         // Zeilennummern: aktuelle absolut, andere relativ (für 5j, 3dd …)
         QFont gf = fnt;
@@ -1400,11 +1525,16 @@ void Editor::paintEvent(QPaintEvent *) {
         p.restore();
         y += h;
     }
-    // Zeilen nach Dateiende wie in Vim
+    // Zeilen nach Dateiende wie in Vim (nicht bei Papier-Themen mit Trennlinie)
     p.setFont(fnt);
     p.setPen(GUTTER);
     double rh = fm.height() + 2 * linePad(fm);
-    for (; y < th; y += rh) p.drawText(QPointF(8, y + linePad(fm) + fm.ascent()), "~");
+    if (!T.gutterLine.isValid())
+        for (; y < th; y += rh) p.drawText(QPointF(8, y + linePad(fm) + fm.ascent()), "~");
+    if (T.gutterLine.isValid()) {
+        p.setPen(QPen(T.gutterLine, 1));
+        p.drawLine(QPointF(gw + 1.5, 0), QPointF(gw + 1.5, th));
+    }
 
     // Statuszeile
     double sh = fm.height() + 6;
@@ -1417,7 +1547,7 @@ void Editor::paintEvent(QPaintEvent *) {
     QFontMetricsF sfm(sf);
     QString mname = " " + modeName(mode_) + " ";
     double mw = sfm.horizontalAdvance(mname) + 10;
-    p.fillRect(QRectF(0, th, mw, sh), modeColor(mode_));
+    p.fillRect(QRectF(0, th, mw, sh), modeColor(mode_, T));
     p.setPen(BG);
     p.drawText(QRectF(0, th, mw, sh), Qt::AlignCenter, mname);
     sf.setBold(false);

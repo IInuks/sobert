@@ -385,6 +385,34 @@ struct RootBox : Box {
     }
 };
 
+// Ergebnis doppelt unterstrichen
+struct UnderlineBox : Box {
+    BoxP inner;
+    double gap = 2, line = 1, fontDesc = 0;
+    double top() const { return inner->desc - fontDesc * 0.45 + gap; } // erste Linie unter der Grundlinie
+    void draw(QPainter &p, double x, double base) const override {
+        inner->draw(p, x, base);
+        p.save();
+        QPen pen = p.pen();
+        pen.setWidthF(line);
+        p.setPen(pen);
+        double y1 = base + top(), y2 = y1 + gap + line;
+        p.drawLine(QPointF(x, y1), QPointF(x + w, y1));
+        p.drawLine(QPointF(x, y2), QPointF(x + w, y2));
+        p.restore();
+    }
+    void stops(double x, double base, std::vector<Stop> &out) const override { inner->stops(x, base, out); }
+};
+
+// unsichtbare Zeichen (das ".." hinter dem Ergebnis): nur Cursor-Stellen
+struct HiddenBox : Box {
+    int src = -1, len = 0;
+    void stops(double x, double base, std::vector<Stop> &out) const override {
+        for (int k = 0; k <= len; ++k) out.push_back({src + k, x, base - asc, base + desc, 0, 1});
+    }
+    void draw(QPainter &, double, double) const override {}
+};
+
 struct Layouter {
     QFont base;
 
@@ -578,7 +606,34 @@ std::optional<int> endIn(const std::vector<LP> &v, int pos) {
     return std::nullopt;
 }
 
+std::optional<int> exitIn(const std::vector<LP> &v, int pos) {
+    auto inside = [pos](const LP &part) {
+        auto [a, b] = content(part);
+        return part->s0 >= 0 && pos >= a && pos <= b;
+    };
+    for (auto &n : v) {
+        if (n->s0 < 0 || pos < n->s0 || pos > n->s1) continue;
+        std::vector<LP> kids;
+        children(n, kids);
+        if (auto r = exitIn(kids, pos); r && *r != pos) return r;
+        if (n->s1 == pos) continue;
+        if (n->kind == LNode::Frac && (inside(n->a) || inside(n->b))) return n->s1;
+        if (n->kind == LNode::Sup && inside(n->b)) return n->s1;
+    }
+    return std::nullopt;
+}
+
 } // namespace
+
+bool hasResultMark(const QString &line) {
+    if (!line.endsWith("..") || line.endsWith("...") || line.size() < 4) return false;
+    QString body = line.left(line.size() - 2).trimmed();
+    return body.contains('=') && !body.endsWith('=');
+}
+
+QString stripResultMark(const QString &line) {
+    return hasResultMark(line) ? line.left(line.size() - 2) : line;
+}
 
 bool isMathy(const QString &line) {
     for (QChar c : line)
@@ -589,6 +644,36 @@ bool isMathy(const QString &line) {
 BoxP layoutLine(const QString &line, const QFont &font, const Options &opt) {
     Layouter L;
     L.base = font;
+    if (hasResultMark(line)) {
+        // alles nach dem letzten "=" doppelt unterstreichen, ".." verstecken
+        QString body = line.left(line.size() - 2);
+        std::vector<LP> kids = buildTree(body, opt);
+        size_t from = 0;
+        for (size_t k = 0; k < kids.size(); ++k)
+            if (kids[k]->kind == LNode::Op && kids[k]->text == "=") from = k + 1;
+        auto r = L.row({kids.begin(), kids.begin() + long(from)}, 1.0);
+        while (from < kids.size() && kids[from]->kind == LNode::Space) r->add(L.build(kids[from++], 1.0));
+        std::vector<LP> rest(kids.begin() + long(from), kids.end());
+        if (!rest.empty()) {
+            auto u = std::make_shared<UnderlineBox>();
+            u->inner = L.row(rest, 1.0);
+            QFontMetricsF fm(font);
+            u->line = std::max(1.0, fm.height() * 0.05);
+            u->gap = std::max(1.5, fm.height() * 0.07);
+            u->fontDesc = fm.descent();
+            u->w = u->inner->w;
+            u->asc = u->inner->asc;
+            u->desc = std::max(u->inner->desc, u->top() + u->gap + 2 * u->line + 1);
+            r->add(u);
+        }
+        auto h = std::make_shared<HiddenBox>();
+        h->src = body.size();
+        h->len = 2;
+        h->asc = r->asc;
+        h->desc = 0;
+        r->add(h);
+        return r;
+    }
     if (!isMathy(line)) return L.textBox(line, 1.0, 0);
     return L.row(buildTree(line, opt), 1.0);
 }
@@ -605,6 +690,10 @@ std::optional<int> fracJump(const QString &line, int pos, bool down, const Optio
 
 std::optional<int> structureEnd(const QString &line, int pos, const Options &opt) {
     return endIn(buildTree(line, opt), pos);
+}
+
+std::optional<int> spaceExit(const QString &line, int pos, const Options &opt) {
+    return exitIn(buildTree(line, opt), pos);
 }
 
 } // namespace layout

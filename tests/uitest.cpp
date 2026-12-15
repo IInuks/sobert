@@ -58,8 +58,8 @@ int main(int argc, char **argv) {
 
     reset(e); keys(e, QString::fromUtf8("i√(30²+5²) =\u00a0")); key(e, Qt::Key_Tab);
     check(e, "geschütztes Leerzeichen nach =", QString::fromUtf8("√(30²+5²) =\u00a030.4138"));
-    reset(e); keys(e, QString::fromUtf8("i√(30ˆ2+5ˆ2) =")); key(e, Qt::Key_Tab);
-    check(e, "Tottasten-ˆ wird ^", QString::fromUtf8("√(30^2+5^2) = 30.4138"));
+    reset(e); keys(e, QString::fromUtf8("i√(30ˆ2 +5ˆ2  =")); key(e, Qt::Key_Tab);
+    check(e, "Tottasten-ˆ wird ^", QString::fromUtf8("√(30^(2)+5^(2)) = 30.4138"));
     reset(e); keys(e, QString::fromUtf8("i3ª+1 ="));
     QApplication::processEvents();
     e.grab().save("build/problem.png");
@@ -72,9 +72,9 @@ int main(int argc, char **argv) {
     reset(e); keys(e, "i(");
     key(e, Qt::Key_Backspace);
     check(e, "Backspace löscht () zusammen", "");
-    reset(e); keys(e, QString::fromUtf8("i√(30^2+5^2) ="));
+    reset(e); keys(e, QString::fromUtf8("i√(30^2 +5^2 ) ="));
     key(e, Qt::Key_Tab);
-    check(e, "Wurzelklammer zu vor =", QString::fromUtf8("√(30^2+5^2) = 30.4138"));
+    check(e, "Wurzelklammer zu vor =", QString::fromUtf8("√(30^(2)+5^(2)) = 30.4138"));
     reset(e); keys(e, "isin(30)+cos(60)="); key(e, Qt::Key_Tab);
     check(e, "sin+cos", "sin(30)+cos(60)=1");
     reset(e); keys(e, "iarctan(1) ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
@@ -83,8 +83,8 @@ int main(int argc, char **argv) {
     check(e, "Menü-Snippet sin()", "arctan(1) =\n= 45sin(90)");
 
     // = springt hinter die Klammer
-    reset(e); keys(e, "i√(30^2+5^2 ="); key(e, Qt::Key_Tab);
-    check(e, "= hinter die Wurzelklammer", "√(30^2+5^2) = 30.4138");
+    reset(e); keys(e, "i√(30^2 +5^2  ="); key(e, Qt::Key_Tab);
+    check(e, "= hinter die Wurzelklammer", "√(30^(2)+5^(2)) = 30.4138");
     reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "4="); key(e, Qt::Key_Tab);
     check(e, "= aus dem Bruch heraus", "(1)/(4)=0.25");
 
@@ -96,7 +96,7 @@ int main(int argc, char **argv) {
     keys(e, "a=@2"); key(e, Qt::Key_Return); keys(e, "a-3="); key(e, Qt::Key_Tab);
     check(e, "@3 und @-1", "3*4=12\n@1+1=13\n@-1*2=26\n@+@1=38\na=@2\na-3=10");
     reset(e); keys(e, "i√2"); key(e, Qt::Key_Return); keys(e, "@1^2 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
-    check(e, "@ bei = Enter", "√2\n@1^2 =\n= 2");
+    check(e, "@ bei = Enter", "√2\n@1^(2)=\n= 2");
 
     reset(e); keys(e, "i3*4="); key(e, Qt::Key_Tab); key(e, Qt::Key_Return); keys(e, "√2"); key(e, Qt::Key_Return);
     keys(e, "x="); key(e, Qt::Key_Escape); keys(e, ":@1"); key(e, Qt::Key_Return); keys(e, "+"); key(e, Qt::Key_Escape);
@@ -133,7 +133,51 @@ int main(int argc, char **argv) {
 
     reset(e); keys(e, "x^2=16 | √"); // im Normalmodus: x löscht nichts (leer) …
     reset(e); keys(e, "ix^2=16 | √"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
-    check(e, "Wurzel-Umformung", "x^2=16 | √\nx=4");
+    check(e, "Wurzel-Umformung", "x^(2)=16 | √\nx=4");
+
+    // Hochzahlen: ^ öffnet, Leertaste geht raus
+    reset(e); keys(e, "i2^3 +4="); key(e, Qt::Key_Tab);
+    check(e, "2^3 Leertaste +4", "2^(3)+4=12");
+    reset(e); keys(e, "i2^3 b");
+    check(e, "2^3 Leertaste b", "2^(3)b");
+    reset(e); keys(e, "i2^3+4="); key(e, Qt::Key_Tab);
+    check(e, "Hochzahl 3+4, = springt raus", "2^(3+4)=128");
+    reset(e); keys(e, "i2^"); key(e, Qt::Key_Backspace);
+    check(e, "Backspace löscht leere Hochzahl", "2");
+    reset(e); keys(e, "ia=2 | ^2");
+    check(e, "Umformung | ^2 bleibt", "a=2 | ^2");
+    reset(e); keys(e, "i2^3"); key(e, Qt::Key_Tab); keys(e, "+1");
+    check(e, "Tab aus Hochzahl", "2^(3)+1");
+    reset(e); keys(e, "ia b ^2");
+    check(e, "^ nach Leerzeichen bleibt ^", "a b ^2");
+    // Leertaste aus Bruch
+    reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "4 +1");
+    check(e, "Leertaste aus Bruch", "(1)/(4)+1");
+    reset(e); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1 x");
+    check(e, "Leertaste im Zähler -> hinter den Bruch", "(1)/()x");
+    reset(e); keys(e, "ia b");
+    check(e, "normale Leertaste", "a b");
+
+    // Doppelt unterstrichene Ergebnisse + Alt+↑↓
+    e.setText("1+1=2..\ntext\n3*4=12\nx=5..\n7");
+    key(e, Qt::Key_Down, Qt::AltModifier);
+    printf("%s Alt+↓ -> unterstrichenes Ergebnis Zeile 4 (Zeile %d, Spalte %d)\n",
+           e.cursorRow() == 3 && e.cursorCol() == 2 ? "ok  " : "FAIL", e.cursorRow() + 1, e.cursorCol());
+    if (!(e.cursorRow() == 3 && e.cursorCol() == 2)) ++fails;
+    key(e, Qt::Key_Down, Qt::AltModifier);
+    printf("%s Alt+↓ springt von vorn (Zeile %d)\n", e.cursorRow() == 0 ? "ok  " : "FAIL", e.cursorRow() + 1);
+    if (e.cursorRow() != 0) ++fails;
+    key(e, Qt::Key_Up, Qt::AltModifier);
+    printf("%s Alt+↑ (Zeile %d)\n", e.cursorRow() == 3 ? "ok  " : "FAIL", e.cursorRow() + 1);
+    if (e.cursorRow() != 3) ++fails;
+    { Editor::Settings s = e.settings(); s.jumpMarked = false; e.setSettings(s); }
+    key(e, Qt::Key_Up, Qt::AltModifier);
+    printf("%s Alt+↑ alle Ergebnisse (Zeile %d)\n", e.cursorRow() == 2 ? "ok  " : "FAIL", e.cursorRow() + 1);
+    if (e.cursorRow() != 2) ++fails;
+    { Editor::Settings s = e.settings(); s.jumpMarked = true; e.setSettings(s); }
+    e.setText("x=5..\nx+1=");
+    keys(e, "jA"); key(e, Qt::Key_Tab);
+    check(e, "Variable aus unterstrichener Zeile", "x=5..\nx+1=6");
 
     reset(e); keys(e, "3*4="); key(e, Qt::Key_Escape);
     keys(e, "i3*4="); key(e, Qt::Key_Escape); keys(e, "A"); key(e, Qt::Key_Tab);
@@ -160,6 +204,14 @@ int main(int argc, char **argv) {
     keys(e, "u");
 
     // Screenshot mit Mathe-Darstellung
+    for (const char *t : {"Weiß", "Karopapier", "Tafel"}) {
+        Editor::Settings s = e.settings(); s.theme = QString::fromUtf8(t); e.setSettings(s);
+        e.setText("Hochzahlen\n2^(3)+4 = 12..\n2^(3+4) = 128..\n(1)/(4)+1 = (5)/(4)..\nx^(2)=16 | √\nx=4..");
+        keys(e, "G");
+        QApplication::processEvents();
+        e.grab().save(QString("build/theme-%1.png").arg(QString::fromUtf8(t)));
+    }
+    { Editor::Settings s = e.settings(); s.theme = "Dunkel"; e.setSettings(s); }
     e.setText("Mathe-Notizen\n(3)/(4) + (1)/(2) = (5)/(4)\n(a+b)/(c-d) = x^2\n√(x+1) + ∛27 + √[5](32)\nx^(n-1) · 2^10 = 1024\na = 10\nb = (a)/(4) + √2\n\n2x+4=10 | -4\n2x=6 | :2\nx=3\n3/4 bleibt ein Schrägstrich");
     keys(e, "Go"); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "x+1");
     QApplication::processEvents();

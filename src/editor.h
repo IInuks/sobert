@@ -4,6 +4,7 @@
 
 #include "mathengine.h"
 #include "mathlayout.h"
+#include "theme.h"
 
 #include <QHash>
 #include <QStringList>
@@ -23,6 +24,10 @@ public:
         bool relNumbers = false;   // relative Zeilennummern (wie Vim)
         bool autoClose = true;     // ( tippt gleich ) dazu
         bool degrees = true;       // sin/cos/tan in Grad (sonst Bogenmaß)
+        bool expMode = true;       // ^ öffnet eine Hochzahl ^() zum Reinschreiben
+        bool spaceExit = true;     // Leertaste springt aus Bruch/Hochzahl
+        bool jumpMarked = true;    // Alt+↑↓: nur doppelt unterstrichene Ergebnisse (sonst alle)
+        QString theme = "Dunkel";
     };
 
     explicit Editor(QWidget *parent = nullptr);
@@ -56,6 +61,7 @@ public:
 
 signals:
     void modifiedChanged(bool);
+    void settingsChanged();
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -108,6 +114,7 @@ private:
 
     // Darstellung
     Settings cfg;
+    const Theme *thm = &themes().front();
     bool rawAll = false;
     QFont fnt;
     double hOffset = 0;
@@ -144,6 +151,9 @@ private:
     void keyCmdline(QKeyEvent *e);
     void runCommand(const QString &cmd);
     bool handleMathEnter();
+    bool typeCaret();               // ^ als Hochzahl öffnen
+    void jumpResult(int dir);       // Alt+↑↓
+    int resultCol(int r) const;     // Spalte, an der das Ergebnis beginnt (-1 = keins)
 
     // --- Mathe ---
     math::Defs defsBefore(int r, int depth = 0) const;

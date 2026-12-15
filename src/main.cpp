@@ -25,7 +25,7 @@
 static QString table(const QString &title, const std::vector<std::pair<QString, QString>> &rows) {
     QString h = "<h3>" + title + "</h3><table cellspacing=0 cellpadding=4 width='100%'>";
     for (auto &[k, d] : rows)
-        h += "<tr><td width='34%'><code style='color:#e5c07b'>" + k.toHtmlEscaped() +
+        h += "<tr><td width='34%'><code>" + k.toHtmlEscaped() +
              "</code></td><td>" + d.toHtmlEscaped() + "</td></tr>";
     return h + "</table>";
 }
@@ -38,6 +38,7 @@ static QString keysHtml() {
         {"Strg+B", "Bruch einsetzen – Cursor steht im Zähler"},
         {"Strg+,", "Einstellungen"},
         {"F2", "Mathe-Ansicht ↔ Rohtext"},
+        {"Alt+↑  Alt+↓", "durch die (doppelt unterstrichenen) Ergebnisse springen"},
         {"Strg+S", "Speichern"},
         {"Strg++ / Strg+-", "Schrift größer / kleiner"},
     });
@@ -85,6 +86,9 @@ static QString keysHtml() {
     });
     h += table("Einfügemodus", {
         {"Tab", "grauen Vorschlag annehmen · nach 3/ einen Bruch machen · in Bruch/Wurzel/Hochzahl: dahinter springen"},
+        {"^", "öffnet eine Hochzahl: 2^3 Leertaste +4 → 2³+4"},
+        {"Leertaste", "in Bruch oder Hochzahl: dahinter springen (sonst Leerzeichen)"},
+        {"Alt+↑  Alt+↓", "zum vorigen / nächsten doppelt unterstrichenen Ergebnis (in den Einstellungen: alle Ergebnisse)"},
         {"↑  ↓", "im Bruch: zwischen Zähler und Nenner wechseln (sonst Zeile hoch/runter)"},
         {"←  →", "über versteckte Klammern hinweg bewegen"},
         {"Esc", "Vorschlag ignorieren und Normalmodus"},
@@ -110,6 +114,7 @@ static QString commandsHtml() {
         {":zeichen", "Sonderzeichen-Menü"},
         {":roh", "Mathe-Ansicht ↔ Rohtext (wie F2)"},
         {":bruch", "Bruch einsetzen (wie Strg+B)"},
+        {":thema  :thema weiß", "nächstes Farbthema / bestimmtes Thema (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia)"},
         {":einstellungen  :set", "Einstellungen (wie Strg+,)"},
         {":hilfe", "diese Hilfe"},
         {"↑ ↓", "frühere Befehle"},
@@ -166,7 +171,21 @@ definiert, wird der Wert vorgeschlagen. <b>Tab</b> übernimmt immer.</p>
 mit <b>↑</b> zurück, <b>Tab</b> springt hinter den Bruch.</p>
 <p>Tippst du <code>3/</code>, erscheint „Tab ⇒ Bruch“: Tab macht daraus einen echten Bruch mit 3 oben.
 Ohne Tab bleibt <code>/</code> ein normaler Schrägstrich. Abschalten geht in den Einstellungen (Strg+,).</p>
-<p>In der Datei steht ein Bruch als <code>(3)/(4)</code>.</p>
+<p>In der Datei steht ein Bruch als <code>(3)/(4)</code>. <b>Leertaste</b> springt wie Tab hinter den Bruch.</p>
+
+<h3>Hochzahlen</h3>
+<p>Tippst du <code>^</code>, öffnet sich eine Hochzahl (gestricheltes Kästchen oben). Alles, was du jetzt
+schreibst, steht hoch. <b>Leertaste</b> (oder Tab) geht wieder heraus:<br>
+<code>2^3</code> Leertaste <code>+4</code> → 2³+4 &nbsp;·&nbsp; <code>2^3</code> Leertaste <code>b</code> → 2³b
+&nbsp;·&nbsp; <code>2^3+4</code> → 2<sup>3+4</sup><br>
+Ein <code>=</code> springt automatisch aus der Hochzahl. In der Datei steht <code>2^(3)</code>.
+Backspace in einer leeren Hochzahl löscht sie ganz. Abschalten geht in den Einstellungen.</p>
+
+<h3>Ergebnis doppelt unterstreichen: ..</h3>
+<p>Schreib <code>..</code> direkt hinter ein Ergebnis: <code>3·4=12..</code> → die <u>12</u> wird doppelt
+unterstrichen, die Punkte verschwinden. Das ist alles nach dem letzten <code>=</code>, z.B. auch <code>x=3..</code>.<br>
+<b>Alt+↓ / Alt+↑</b> springt zum nächsten / vorigen unterstrichenen Ergebnis. In den Einstellungen kannst du
+umstellen, dass Alt+↑↓ durch <i>alle</i> Ergebnisse springt.</p>
 
 <h3>Schreibweise</h3>
 <p>Alle Zeilen werden schön gesetzt, auch die, in der du schreibst:<br>
@@ -179,18 +198,17 @@ F2 schaltet zwischen Mathe-Ansicht und Rohtext. In Auswahl (v/V) ist die Zeile i
 
 class HelpDialog : public QDialog {
 public:
-    explicit HelpDialog(QWidget *parent) : QDialog(parent) {
+    HelpDialog(QWidget *parent, const Theme &t) : QDialog(parent) {
         setWindowTitle("Hilfe");
         resize(720, 640);
-        setStyleSheet("QDialog{background:#1e1f24;} QTextBrowser{background:#1e1f24;color:#d7dae0;border:none;}"
-                      "QTabWidget::pane{border:none;} QTabBar::tab{background:#2a2d34;color:#d7dae0;padding:6px 14px;}"
-                      "QTabBar::tab:selected{background:#3d5a80;}");
+        setStyleSheet(t.dialogSheet());
         auto *lay = new QVBoxLayout(this);
         tabs = new QTabWidget(this);
-        auto add = [this](const QString &title, const QString &html) {
+        QString codeColor = t.light ? t.accent.name() : t.gutterCur.name(), hint = t.hint.name();
+        auto add = [this, codeColor, hint](const QString &title, const QString &html) {
             auto *b = new QTextBrowser(tabs);
-            b->setHtml("<style>code{font-family:monospace;}</style>" + html +
-                       "<p style='color:#7f8794'>Tab / Shift+Tab bzw. h l: Reiter wechseln · j k: scrollen · Esc / q: schließen</p>");
+            b->document()->setDefaultStyleSheet("code{font-family:monospace;color:" + codeColor + ";}");
+            b->setHtml(html + "<p style='color:" + hint + "'>Tab / Shift+Tab bzw. h l: Reiter wechseln · j k: scrollen · Esc / q: schließen</p>");
             b->installEventFilter(this);
             tabs->addTab(b, title);
         };
@@ -224,14 +242,45 @@ private:
 
 // ---------- Einstellungen ----------
 
+// Auswahl mit ← → / h l / Leertaste / Klick (j k bleiben für die Liste)
+class ChoiceLabel : public QLabel {
+public:
+    std::function<void(int dir)> onStep;
+    explicit ChoiceLabel(QWidget *p) : QLabel(p) { setObjectName("choice"); setFocusPolicy(Qt::StrongFocus); }
+protected:
+    void keyPressEvent(QKeyEvent *e) override {
+        switch (e->key()) {
+        case Qt::Key_Left: case Qt::Key_H: onStep(-1); return;
+        case Qt::Key_Right: case Qt::Key_L: case Qt::Key_Space: onStep(1); return;
+        default: e->ignore();
+        }
+    }
+    void mousePressEvent(QMouseEvent *) override { setFocus(); onStep(1); }
+};
+
 class SettingsDialog : public QDialog {
 public:
     SettingsDialog(QWidget *parent, Editor *ed) : QDialog(parent), ed(ed) {
         setWindowTitle("Einstellungen");
-        setStyleSheet("QDialog{background:#1e1f24;} QCheckBox{color:#d7dae0;padding:6px;}"
-                      "QCheckBox:focus{background:#2a2d34;border-radius:4px;} QLabel{color:#7f8794;}");
+        setStyleSheet(themeByName(ed->settings().theme).dialogSheet());
         auto *lay = new QVBoxLayout(this);
         Editor::Settings c = ed->settings();
+        auto *th = new ChoiceLabel(this);
+        auto showTheme = [this, th] {
+            th->setText("Farbthema:   ◀  " + this->ed->settings().theme + "  ▶      (← → wechselt)");
+            setStyleSheet(themeByName(this->ed->settings().theme).dialogSheet());
+        };
+        th->onStep = [this, showTheme](int dir) {
+            Editor::Settings s = this->ed->settings();
+            int n = int(themes().size());
+            s.theme = themes()[(themeIndex(s.theme) + dir + n) % n].name;
+            this->ed->setSettings(s);
+            emit this->ed->settingsChanged();
+            showTheme();
+        };
+        showTheme();
+        lay->addWidget(th);
+        boxes.push_back(th);
         add(lay, "Bruch-Vorschlag beim Tippen von /   (Tab macht den Bruch)", &Editor::Settings::autoFrac, c);
         add(lay, "Jedes a/b sofort als Bruch zeigen   (ohne Tab)", &Editor::Settings::allSlashFrac, c);
         add(lay, "Zeile mit dem Cursor auch als Mathe zeigen", &Editor::Settings::liveCursor, c);
@@ -240,6 +289,10 @@ public:
         add(lay, "Relative Zeilennummern   (für 5j, 3dd …)", &Editor::Settings::relNumbers, c);
         add(lay, "Klammern automatisch schließen   ( → ()", &Editor::Settings::autoClose, c);
         add(lay, "Winkel in Grad   (aus = Bogenmaß)   sin(30) = 0.5", &Editor::Settings::degrees, c);
+        add(lay, "^ öffnet eine Hochzahl zum Reinschreiben   (2^3 Leertaste +4 → 2³+4)", &Editor::Settings::expMode, c);
+        add(lay, "Leertaste springt aus Bruch und Hochzahl heraus", &Editor::Settings::spaceExit, c);
+        add(lay, "Alt+↑↓ nur zu doppelt unterstrichenen Ergebnissen   (aus = zu allen Ergebnissen)",
+            &Editor::Settings::jumpMarked, c);
         lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
         boxes.front()->setFocus();
     }
@@ -257,7 +310,7 @@ protected:
 
 private:
     Editor *ed;
-    std::vector<QCheckBox *> boxes;
+    std::vector<QWidget *> boxes;
 
     int focusIndex() const {
         for (size_t k = 0; k < boxes.size(); ++k)
@@ -272,7 +325,7 @@ private:
             Editor::Settings s = ed->settings();
             s.*field = on;
             ed->setSettings(s);
-            save(s);
+            emit ed->settingsChanged();
         });
         lay->addWidget(b);
         boxes.push_back(b);
@@ -289,6 +342,10 @@ public:
         q.setValue("relNumbers", s.relNumbers);
         q.setValue("autoClose", s.autoClose);
         q.setValue("degrees", s.degrees);
+        q.setValue("expMode", s.expMode);
+        q.setValue("spaceExit", s.spaceExit);
+        q.setValue("jumpMarked", s.jumpMarked);
+        q.setValue("theme", s.theme);
     }
     static Editor::Settings load() {
         QSettings q;
@@ -301,6 +358,10 @@ public:
         s.relNumbers = q.value("relNumbers", s.relNumbers).toBool();
         s.autoClose = q.value("autoClose", s.autoClose).toBool();
         s.degrees = q.value("degrees", s.degrees).toBool();
+        s.expMode = q.value("expMode", s.expMode).toBool();
+        s.spaceExit = q.value("spaceExit", s.spaceExit).toBool();
+        s.jumpMarked = q.value("jumpMarked", s.jumpMarked).toBool();
+        s.theme = themeByName(q.value("theme", s.theme).toString()).name;
         return s;
     }
 };
@@ -313,9 +374,6 @@ public:
         ed = new Editor(this);
         setCentralWidget(ed);
         resize(900, 650);
-        setStyleSheet("QMainWindow{background:#1e1f24;} QMenuBar{background:#2a2d34;color:#d7dae0;}"
-                      "QMenuBar::item:selected{background:#3d5a80;} QMenu{background:#2a2d34;color:#d7dae0;}"
-                      "QMenu::item:selected{background:#3d5a80;}");
 
         auto *file = menuBar()->addMenu("&Datei");
         file->addAction("&Neu   (:neu)", QKeySequence::New, this, [this] { newDoc(false); });
@@ -346,6 +404,16 @@ public:
         view->addAction("Größer", QKeySequence("Ctrl+="), this, [this] { ed->zoom(1); });
         view->addAction("Kleiner", QKeySequence("Ctrl+-"), this, [this] { ed->zoom(-1); });
         view->addSeparator();
+        auto *themeMenu = view->addMenu("Farbthema");
+        for (auto &t : themes()) {
+            QString name = t.name;
+            themeMenu->addAction(name, this, [this, name] {
+                Editor::Settings s = ed->settings();
+                s.theme = name;
+                ed->setSettings(s);
+                emit ed->settingsChanged();
+            });
+        }
         view->addAction("Einstellungen…", QKeySequence("Ctrl+,"), this, [this] { settings(); });
 
         auto *help = menuBar()->addMenu("&Hilfe");
@@ -359,6 +427,11 @@ public:
         ed->onCharMenu = [this] { charMenu(); };
         ed->onSettings = [this] { settings(); };
         ed->setSettings(SettingsDialog::load());
+        applyTheme();
+        connect(ed, &Editor::settingsChanged, this, [this] {
+            SettingsDialog::save(ed->settings());
+            applyTheme();
+        });
         connect(ed, &Editor::modifiedChanged, this, [this] { updateTitle(); });
         updateTitle();
         ed->setFocus();
@@ -405,6 +478,8 @@ private:
     Editor *ed;
     QString path;
     bool forceQuit = false;
+
+    void applyTheme() { setStyleSheet(themeByName(ed->settings().theme).menuSheet()); }
 
     static QString expand(QString p) {
         if (p.startsWith("~/")) p = QDir::homePath() + p.mid(1);
@@ -470,7 +545,7 @@ private:
     }
 
     void showHelp() {
-        HelpDialog h(this);
+        HelpDialog h(this, themeByName(ed->settings().theme));
         h.exec();
         ed->setFocus();
     }
