@@ -417,12 +417,17 @@ void Editor::keyPressEvent(QKeyEvent *e) {
     if (ctrl && e->key() == Qt::Key_B) { insertFraction(); return; }
     if (ctrl && e->key() == Qt::Key_Comma) { if (onSettings) onSettings(); return; }
     if (ctrl && e->key() == Qt::Key_S) { if (onSave) onSave({}); update(); return; }
-    if ((e->modifiers() & Qt::AltModifier) && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) &&
-        mode_ != Command && mode_ != Search) {
-        jumpResult(e->key() == Qt::Key_Down ? 1 : -1);
+    bool altArrow = (e->modifiers() & Qt::AltModifier) && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down);
+    if (altArrow && mode_ != Command && mode_ != Search) {
+        pickResult(e->key() == Qt::Key_Down ? 1 : -1);
         ensureVisible();
         update();
         return;
+    }
+    if (pickRow >= 0 && !altArrow && e->key() != Qt::Key_Tab && e->key() != Qt::Key_Alt) {
+        // Ergebnis-Vorschlag: Esc bricht nur ihn ab, jede andere Taste verwirft ihn und wirkt normal
+        pickRow = -1;
+        if (e->key() == Qt::Key_Escape) { message("Ergebnis-Vorschlag verworfen"); update(); return; }
     }
 
     switch (mode_) {
@@ -431,6 +436,7 @@ void Editor::keyPressEvent(QKeyEvent *e) {
     case Visual: case VisualLine: keyVisual(e); break;
     case Command: case Search: keyCmdline(e); break;
     }
+    dropEmptyMark();
     ensureVisible();
     update();
 }
@@ -572,6 +578,7 @@ void Editor::keyNormal(QKeyEvent *e) {
     }
     case 'x': case 'X': {
         if (!len) break;
+        if (c == 'x' && layout::hasResultMark(lines[row]) && col >= len - 2) col = len - 3;
         modify();
         int a = c == 'x' ? col : std::max(0, col - n);
         int b = c == 'x' ? std::min(len, col + n) : col;
@@ -698,7 +705,16 @@ void Editor::keyInsert(QKeyEvent *e) {
     case Qt::Key_Tab: {
         QString g = ghost();
         if (!g.isEmpty()) {
+            bool picked = pickRow >= 0;
             modify();
+            if (picked) {
+                QString tail = lines[row].mid(col);
+                lines[row] = lines[row].left(col) + g + tail;
+                col += g.size();
+                pickRow = -1;
+                message("Ergebnis eingefügt");
+                return;
+            }
             insertText(g);
             pendingRow = -1;
         } else if (fracOffer()) {
@@ -720,6 +736,13 @@ void Editor::keyInsert(QKeyEvent *e) {
         return;
     }
     case Qt::Key_Backspace:
+        if (layout::hasResultMark(lines[row]) && col >= lines[row].size() - 1) {
+            // Cursor hinter den versteckten "..": das Zeichen vor den Punkten löschen
+            modify();
+            lines[row].remove(lines[row].size() - 3, 1);
+            col = lines[row].size();
+            return;
+        }
         if (col > 0) {
             modify();
             const QString &ln = lines[row];
@@ -760,6 +783,8 @@ void Editor::keyInsert(QKeyEvent *e) {
     default: break;
     }
     QString t = e->text();
+    if (!t.isEmpty() && t[0].isPrint() && t != "." && layout::hasResultMark(lines[row]) && col >= lines[row].size() - 1)
+        col = lines[row].size() - 2; // am Ende einer unterstrichenen Zeile vor die ".." schreiben
     if (t == " " && cfg.spaceExit) {
         // Leertaste: aus Bruch / Hochzahl heraus
         if (auto end = layout::spaceExit(lines[row], col, lopts())) {
@@ -1133,6 +1158,7 @@ QString Editor::suggestionProblem() const {
 }
 
 QString Editor::ghost() const {
+    if (mode_ == Insert && pickRow >= 0) return pickText;
     if (mode_ != Insert || dismissed) return {};
     const QString &line = lines[row];
     if (col != line.size()) return {};
@@ -1245,43 +1271,74 @@ int Editor::resultCol(int r) const {
     return c < l.size() ? c : -1;
 }
 
-void Editor::jumpResult(int dir) {
-    auto isResult = [this](int r) {
-        int c = resultCol(r);
-        if (c < 0) return false;
-        if (layout::hasResultMark(lines[r])) return true;
-        if (cfg.jumpMarked) return false;
-        QString l = layout::stripResultMark(lines[r]);
-        int bar = l.indexOf('|');
-        QString rhs = l.mid(c, bar >= 0 ? bar - c : -1).trimmed();
-        if (math::looksLikeText(rhs)) return false;
-        math::NodeP n = math::parse(math::closeBrackets(expandRefs(rhs, r)));
-        if (!n) return false;
-        math::Defs d = defsBefore(r);
-        auto p = math::toPoly(n, d);
-        return (p && p->isConstant()) || (!p && math::toDouble(n, d));
-    };
+// Ergebnis vor ".." gelöscht ("x=12.." -> "x=..")? Dann die Punkte auch weg.
+void Editor::dropEmptyMark() {
+    for (int r : {row - 1, row, row + 1}) {
+        if (r < 0 || r >= lines.size()) continue;
+        QString &l = lines[r];
+        if (!l.endsWith("..") || l.endsWith("...")) continue;
+        QString body = l.left(l.size() - 2);
+        if (!body.trimmed().endsWith('=')) continue;
+        while (body.endsWith(' ')) body.chop(1);
+        l = body;
+        if (r == row) clampCursor();
+    }
+}
+
+bool Editor::isResultRow(int r) const {
+    int c = resultCol(r);
+    if (c < 0) return false;
+    if (layout::hasResultMark(lines[r])) return true;
+    if (cfg.jumpMarked) return false;
+    QString rhs = resultText(r);
+    if (rhs.isEmpty() || math::looksLikeText(rhs)) return false;
+    math::NodeP n = math::parse(math::closeBrackets(expandRefs(rhs, r)));
+    if (!n) return false;
+    math::Defs d = defsBefore(r);
+    auto p = math::toPoly(n, d);
+    return (p && p->isConstant()) || (!p && math::toDouble(n, d));
+}
+
+// Text des Ergebnisses (alles nach dem letzten "=", ohne ".." und Umformung)
+QString Editor::resultText(int r) const {
+    int c = resultCol(r);
+    if (c < 0) return {};
+    QString l = layout::stripResultMark(lines[r]);
+    int bar = l.indexOf('|');
+    return l.mid(c, bar >= 0 ? bar - c : -1).trimmed();
+}
+
+// Alt+↑ / Alt+↓: Ergebnis einer anderen Zeile grau in der Cursor-Zeile vorschlagen, Tab fügt es ein
+void Editor::pickResult(int dir) {
     std::vector<int> hits;
     for (int r = 0; r < lines.size(); ++r)
-        if (isResult(r)) hits.push_back(r);
-    QString what = cfg.jumpMarked ? "doppelt unterstrichene Ergebnisse" : "Ergebnisse";
+        if (r != row && isResultRow(r)) hits.push_back(r);
     if (hits.empty()) {
         message(cfg.jumpMarked ? "Keine doppelt unterstrichenen Ergebnisse (12.. hinter ein Ergebnis schreiben)"
                                : "Keine Ergebnisse gefunden");
         return;
     }
-    int idx = -1;
-    if (dir > 0) {
-        for (size_t k = 0; k < hits.size(); ++k) if (hits[k] > row) { idx = int(k); break; }
-        if (idx < 0) idx = 0;
-    } else {
-        for (int k = int(hits.size()) - 1; k >= 0; --k) if (hits[k] < row) { idx = k; break; }
-        if (idx < 0) idx = int(hits.size()) - 1;
+    if (mode_ == Visual || mode_ == VisualLine) setMode(Normal);
+    if (mode_ == Normal) {
+        // wie "a": hinter dem Cursor einfügen
+        int len = lines[row].size();
+        col = std::min(len, col + (len ? 1 : 0));
+        setMode(Insert);
+        col = std::min(len, col);
     }
-    row = hits[idx];
-    col = resultCol(row);
-    clampCursor();
-    message(QString("%1 %2 von %3   (Alt+↑↓)").arg(what.left(1).toUpper() + what.mid(1)).arg(idx + 1).arg(hits.size()));
+    int from = pickRow >= 0 ? pickRow : row;
+    int idx = -1;
+    if (dir < 0) {
+        for (int k = int(hits.size()) - 1; k >= 0; --k) if (hits[k] < from) { idx = k; break; }
+        if (idx < 0) idx = int(hits.size()) - 1;
+    } else {
+        for (size_t k = 0; k < hits.size(); ++k) if (hits[k] > from) { idx = int(k); break; }
+        if (idx < 0) idx = 0;
+    }
+    pickRow = hits[idx];
+    pickText = resultText(pickRow);
+    message(QString("Ergebnis aus Zeile %1  (%2 von %3)  ·  Alt+↑↓ anderes  ·  Tab fügt ein  ·  Esc bricht ab")
+                .arg(pickRow + 1).arg(idx + 1).arg(hits.size()));
 }
 
 // ================= Zeichnen =================
@@ -1440,6 +1497,17 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
     QString g = ghost();
     if (!g.isEmpty()) {
         p.setFont(fnt);
+        if (pickRow >= 0) {
+            // Ergebnis-Vorschlag mitten in der Zeile: Hintergrund, damit er lesbar bleibt
+            QFontMetricsF fm(fnt);
+            QRectF bg(x + 1, base - fm.ascent(), fm.horizontalAdvance(g) + 4, fm.height());
+            QColor b = thm->curLine == thm->bg ? thm->statusBg : thm->curLine;
+            p.fillRect(bg, b);
+            QColor c = thm->accent;
+            p.setPen(c);
+            p.drawText(QPointF(x + 3, base), g);
+            return;
+        }
         p.drawText(QPointF(x + 1, base), g);
     } else if (fracOffer()) {
         QFont f = fnt;
@@ -1485,6 +1553,12 @@ void Editor::paintEvent(QPaintEvent *) {
     for (int r = topLine; r < lines.size() && y < th; ++r) {
         double h = lineHeight(r);
         double base = y + lineAscent(r);
+        if (r == pickRow) {
+            // Zeile, deren Ergebnis gerade vorgeschlagen wird
+            QColor pc = SEL;
+            pc.setAlphaF(0.45);
+            p.fillRect(QRectF(gw + 2, y, width() - gw - 2, h), pc);
+        }
         if (r == row && CURLINE != BG) {
             QColor cl = CURLINE;
             if (T.grid.isValid()) cl.setAlphaF(0.6);

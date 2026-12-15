@@ -162,21 +162,37 @@ int main(int argc, char **argv) {
 
     // Doppelt unterstrichene Ergebnisse + Alt+↑↓
     e.setText("1+1=2..\ntext\n3*4=12\nx=5..\n7");
-    key(e, Qt::Key_Down, Qt::AltModifier);
-    printf("%s Alt+↓ -> unterstrichenes Ergebnis Zeile 4 (Zeile %d, Spalte %d)\n",
-           e.cursorRow() == 3 && e.cursorCol() == 2 ? "ok  " : "FAIL", e.cursorRow() + 1, e.cursorCol());
-    if (!(e.cursorRow() == 3 && e.cursorCol() == 2)) ++fails;
-    key(e, Qt::Key_Down, Qt::AltModifier);
-    printf("%s Alt+↓ springt von vorn (Zeile %d)\n", e.cursorRow() == 0 ? "ok  " : "FAIL", e.cursorRow() + 1);
-    if (e.cursorRow() != 0) ++fails;
-    key(e, Qt::Key_Up, Qt::AltModifier);
-    printf("%s Alt+↑ (Zeile %d)\n", e.cursorRow() == 3 ? "ok  " : "FAIL", e.cursorRow() + 1);
-    if (e.cursorRow() != 3) ++fails;
+    keys(e, "GA+");
+    key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Tab);
+    check(e, "Alt+↑ Tab: unterstrichenes Ergebnis darüber", "1+1=2..\ntext\n3*4=12\nx=5..\n7+5");
+    keys(e, "+");
+    key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Tab);
+    check(e, "Alt+↑↑ Tab: das davor", "1+1=2..\ntext\n3*4=12\nx=5..\n7+5+2");
+    keys(e, "+");
+    key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Escape); keys(e, "1");
+    check(e, "Esc verwirft Vorschlag, bleibt im Einfügemodus", "1+1=2..\ntext\n3*4=12\nx=5..\n7+5+2+1");
     { Editor::Settings s = e.settings(); s.jumpMarked = false; e.setSettings(s); }
-    key(e, Qt::Key_Up, Qt::AltModifier);
-    printf("%s Alt+↑ alle Ergebnisse (Zeile %d)\n", e.cursorRow() == 2 ? "ok  " : "FAIL", e.cursorRow() + 1);
-    if (e.cursorRow() != 2) ++fails;
+    keys(e, "+");
+    key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Tab);
+    check(e, "alle Ergebnisse: 12 auch", "1+1=2..\ntext\n3*4=12\nx=5..\n7+5+2+1+12");
     { Editor::Settings s = e.settings(); s.jumpMarked = true; e.setSettings(s); }
+    key(e, Qt::Key_Escape);
+    e.setText("x=12..");
+    keys(e, "A"); key(e, Qt::Key_Backspace);
+    check(e, "Backspace am Ende löscht vor den ..", "x=1..");
+    key(e, Qt::Key_Backspace);
+    check(e, "Ergebnis ganz gelöscht -> .. auch weg", "x=");
+    key(e, Qt::Key_Escape);
+    e.setText("3*4 = 12..");
+    keys(e, "A5");
+    check(e, "am Ende tippen geht vor die ..", "3*4 = 125..");
+    key(e, Qt::Key_Escape);
+    keys(e, "06ldiw");
+    check(e, "diw auf der Zahl -> .. weg", "3*4 =");
+    e.setText("2*3=6..\nx");
+    keys(e, "j0"); key(e, Qt::Key_Up, Qt::AltModifier); key(e, Qt::Key_Tab);
+    check(e, "aus dem Normalmodus: hinter dem Cursor", "2*3=6..\nx6");
+    key(e, Qt::Key_Escape);
     e.setText("x=5..\nx+1=");
     keys(e, "jA"); key(e, Qt::Key_Tab);
     check(e, "Variable aus unterstrichener Zeile", "x=5..\nx+1=6");

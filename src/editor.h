@@ -112,6 +112,8 @@ private:
     int pendingRow = -1;
     QString pendingLine;
     bool dismissed = false;
+    int pickRow = -1;          // Alt+↑↓: Zeile, deren Ergebnis gerade vorgeschlagen wird
+    QString pickText;
 
     // Darstellung
     Settings cfg;
@@ -153,7 +155,10 @@ private:
     void runCommand(const QString &cmd);
     bool handleMathEnter();
     bool typeCaret();               // ^ als Hochzahl öffnen
-    void jumpResult(int dir);       // Alt+↑↓
+    void pickResult(int dir);       // Alt+↑↓: Ergebnis einer anderen Zeile als Vorschlag
+    bool isResultRow(int r) const;
+    void dropEmptyMark();           // "x=.." ohne Ergebnis -> "x="
+    QString resultText(int r) const;
     int resultCol(int r) const;     // Spalte, an der das Ergebnis beginnt (-1 = keins)
 
     // --- Mathe ---

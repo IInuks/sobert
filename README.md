@@ -9,7 +9,7 @@ ausgerechnet, Gleichungen löst du selbst.
   (**Leertaste** springt aus Bruch und Hochzahl heraus)
 - Funktionen `sin cos tan ln log …` (Grad oder Bogenmaß), komplexe Zahlen `3+4i`, Polarform `5∠53.13`
 - Variablen (`a=10` gilt für alle Zeilen darunter), `@3` = Ergebnis von Zeile 3
-- `12..` hinter einem Ergebnis unterstreicht es doppelt, **Alt+↑↓** springt durch die Ergebnisse
+- `12..` hinter einem Ergebnis unterstreicht es doppelt, **Alt+↑↓** schlägt diese Ergebnisse in der aktuellen Zeile vor (Tab fügt ein)
 - Vim-Tasten (Normal-/Einfüge-/Auswahlmodus, `:w`, `:q`, `dd`, `ciw` …)
 - Startseite mit zuletzt bearbeiteten Dateien, Farbthemen (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia)
 

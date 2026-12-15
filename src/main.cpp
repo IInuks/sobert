@@ -40,7 +40,7 @@ static QString keysHtml() {
         {"Strg+B", "Bruch einsetzen – Cursor steht im Zähler"},
         {"Strg+,", "Einstellungen"},
         {"F2", "Mathe-Ansicht ↔ Rohtext"},
-        {"Alt+↑  Alt+↓", "durch die (doppelt unterstrichenen) Ergebnisse springen"},
+        {"Alt+↑  Alt+↓", "doppelt unterstrichenes Ergebnis einer anderen Zeile einfügen (Tab bestätigt)"},
         {"Strg+S", "Speichern"},
         {"Strg++ / Strg+-", "Schrift größer / kleiner"},
     });
@@ -90,7 +90,7 @@ static QString keysHtml() {
         {"Tab", "grauen Vorschlag annehmen · nach 3/ einen Bruch machen · in Bruch/Wurzel/Hochzahl: dahinter springen"},
         {"^", "öffnet eine Hochzahl: 2^3 Leertaste +4 → 2³+4"},
         {"Leertaste", "in Bruch oder Hochzahl: dahinter springen (sonst Leerzeichen)"},
-        {"Alt+↑  Alt+↓", "zum vorigen / nächsten doppelt unterstrichenen Ergebnis (in den Einstellungen: alle Ergebnisse)"},
+        {"Alt+↑  Alt+↓", "Ergebnis einer anderen Zeile grau vorschlagen (↑ = darüber), nochmal drücken = nächstes, Tab fügt ein, Esc bricht ab"},
         {"↑  ↓", "im Bruch: zwischen Zähler und Nenner wechseln (sonst Zeile hoch/runter)"},
         {"←  →", "über versteckte Klammern hinweg bewegen"},
         {"Esc", "Vorschlag ignorieren und Normalmodus"},
@@ -187,8 +187,10 @@ Backspace in einer leeren Hochzahl löscht sie ganz. Abschalten geht in den Eins
 <h3>Ergebnis doppelt unterstreichen: ..</h3>
 <p>Schreib <code>..</code> direkt hinter ein Ergebnis: <code>3·4=12..</code> → die <u>12</u> wird doppelt
 unterstrichen, die Punkte verschwinden. Das ist alles nach dem letzten <code>=</code>, z.B. auch <code>x=3..</code>.<br>
-<b>Alt+↓ / Alt+↑</b> springt zum nächsten / vorigen unterstrichenen Ergebnis. In den Einstellungen kannst du
-umstellen, dass Alt+↑↓ durch <i>alle</i> Ergebnisse springt.</p>
+<b>Alt+↑</b> zeigt das nächste unterstrichene Ergebnis darüber grau an der Cursor-Stelle (seine Zeile wird
+markiert). Nochmal Alt+↑ / Alt+↓ nimmt ein anderes, <b>Tab</b> fügt es ein, <b>Esc</b> bricht ab.
+Im Normalmodus wird hinter dem Cursor eingefügt. In den Einstellungen kannst du umstellen, dass
+<i>alle</i> Ergebnisse angeboten werden.</p>
 
 <h3>Schreibweise</h3>
 <p>Alle Zeilen werden schön gesetzt, auch die, in der du schreibst:<br>
@@ -294,7 +296,7 @@ public:
         add(lay, "Winkel in Grad   (aus = Bogenmaß)   sin(30) = 0.5", &Editor::Settings::degrees, c);
         add(lay, "^ öffnet eine Hochzahl zum Reinschreiben   (2^3 Leertaste +4 → 2³+4)", &Editor::Settings::expMode, c);
         add(lay, "Leertaste springt aus Bruch und Hochzahl heraus", &Editor::Settings::spaceExit, c);
-        add(lay, "Alt+↑↓ nur zu doppelt unterstrichenen Ergebnissen   (aus = zu allen Ergebnissen)",
+        add(lay, "Alt+↑↓ bietet nur doppelt unterstrichene Ergebnisse an   (aus = alle Ergebnisse)",
             &Editor::Settings::jumpMarked, c);
         lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
         boxes.front()->setFocus();
