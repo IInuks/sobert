@@ -1,6 +1,7 @@
 // Tastatur-Test des Vim-Editors (offscreen) + Screenshot
 #include "../src/editor.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QTest>
 #include <QKeyEvent>
 #include <cstdio>
@@ -310,6 +311,40 @@ int main(int argc, char **argv) {
     e.grab().save("build/enter-ghost.png");
 
     // Screenshot mit Mathe-Darstellung
+    // Markieren + Kopieren/Einfügen
+    {
+        auto *cb = QGuiApplication::clipboard();
+        e.setText("eins zwei drei"); keys(e, "A");
+        for (int k = 0; k < 4; ++k) key(e, Qt::Key_Left, Qt::ShiftModifier);
+        key(e, Qt::Key_C, Qt::ControlModifier);
+        bool ok = cb->text() == "drei" && e.mode() == Editor::Insert; if (!ok) ++fails;
+        printf("%s Umschalt+Pfeile + Strg+C -> \"%s\"\n", ok ? "ok  " : "FAIL", cb->text().toUtf8().constData());
+        key(e, Qt::Key_V, Qt::ControlModifier);
+        check(e, "Strg+V im Einfügemodus", "eins zwei dreidrei");
+        key(e, Qt::Key_Home, Qt::ShiftModifier); keys(e, "X");
+        check(e, "Tippen ersetzt Auswahl", "X");
+        e.setText("a\nb"); key(e, Qt::Key_A, Qt::ControlModifier); key(e, Qt::Key_X, Qt::ControlModifier);
+        check(e, "Strg+A Strg+X", "");
+        key(e, Qt::Key_V, Qt::ControlModifier);
+        check(e, "Strg+V nach Ausschneiden", "a\nb");
+        cb->setText("von außen");
+        e.setText("x"); keys(e, "p");
+        check(e, "p nimmt Text aus anderem Programm", "xvon außen");
+        // Maus ziehen über die ganze erste Zeile
+        e.setText("hallo welt\nzweite"); keys(e, "i");
+        QApplication::processEvents();
+        QPointF from(60, 10), to(790, 10);
+        QMouseEvent pr(QEvent::MouseButtonPress, from, e.mapToGlobal(from), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&e, &pr);
+        QMouseEvent mv(QEvent::MouseMove, to, e.mapToGlobal(to), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&e, &mv);
+        QMouseEvent rl(QEvent::MouseButtonRelease, to, e.mapToGlobal(to), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&e, &rl);
+        key(e, Qt::Key_C, Qt::ControlModifier);
+        ok = cb->text() == "hallo welt"; if (!ok) ++fails;
+        printf("%s Maus ziehen + Strg+C -> \"%s\"\n", ok ? "ok  " : "FAIL", cb->text().toUtf8().constData());
+    }
+
     for (const char *t : {"Weiß", "Karopapier", "Tafel"}) {
         Editor::Settings s = e.settings(); s.theme = QString::fromUtf8(t); e.setSettings(s);
         e.setText("Hochzahlen\n2^(3)+4 = 12..\n2^(3+4) = 128..\n(1)/(4)+1 = (5)/(4)..\nx^(2)=16 | √\nx=4..");

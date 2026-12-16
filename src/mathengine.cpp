@@ -1,5 +1,7 @@
 #include "mathengine.h"
 
+#include <QRegularExpression>
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -712,6 +714,18 @@ Style detectStyle(const QString &text) {
     return st;
 }
 
+// Bruch zu groß zum Lesen (3019239802614623/250000000000000) -> lieber gerundet zeigen
+static bool uglyFraction(long long n, long long d) {
+    long long an = n < 0 ? -n : n;
+    return d > 999 || an > 99999;
+}
+
+static bool terminates(long long d) {
+    while (d % 2 == 0) d /= 2;
+    while (d % 5 == 0) d /= 5;
+    return d == 1;
+}
+
 static QString decimalOrFraction(long long n, long long d, const Style &st) {
     long long q = d;
     int twos = 0, fives = 0;
@@ -721,9 +735,9 @@ static QString decimalOrFraction(long long n, long long d, const Style &st) {
         if (!st.fracParens) return QString("%1/%2").arg(n).arg(d);
         return (n < 0 ? QString("-") : QString()) + QString("(%1)/(%2)").arg(n < 0 ? -n : n).arg(d);
     };
-    if (q != 1) return frac();
+    if (q != 1) return uglyFraction(n, d) ? formatApprox(double(n) / double(d), st) : frac();
     int places = std::max(twos, fives);
-    if (places > 12) return frac();
+    if (places > 12) return formatApprox(double(n) / double(d), st); // 0.1234567*0.7654321
     __int128 scale = 1;
     for (int k = 0; k < places; ++k) scale *= 10;
     __int128 v = (__int128)n * (scale / d);
@@ -784,7 +798,9 @@ QString format(const Poly &p, const Style &st) {
         QString denVars = varPart(t.mono, false);
 
         QString body;
-        if (denVars.isEmpty() && (ad == 1 || numVars.isEmpty())) {
+        // Kommazahl-Koeffizient (3.87x statt 387x/100) oder riesiger Bruch -> als Zahl davor
+        bool decCoef = ad != 1 && ((ad % 10 == 0 && terminates(ad)) || uglyFraction(an, ad));
+        if (denVars.isEmpty() && (ad == 1 || numVars.isEmpty() || decCoef)) {
             QString c = formatNumber(Rational(an, ad), st);
             if (numVars.isEmpty()) body = c;
             else body = (an == 1 && ad == 1) ? numVars : c + numVars;
@@ -879,6 +895,9 @@ std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const S
     auto p = toPoly(n, defs);
     if (p && p->isConstant()) {
         Rational v = p->constantValue();
+        // mit Kommazahlen gerechnet und kein endlicher Dezimalbruch (1.23/3.7) -> gerundet
+        static const QRegularExpression decIn("\\d[.,]\\d");
+        if (!terminates(v.d) && expr.contains(decIn)) return formatApprox(v.toDouble(), st);
         QString res = formatNumber(v, st);
         auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
         if (bare(res) != bare(expr)) return res;

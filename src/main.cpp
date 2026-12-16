@@ -41,6 +41,8 @@ static QString keysHtml() {
         {"F1", "Diese Hilfe"},
         {"Strg+K", "Sonderzeichen-Menü (auch per Maus: Menü „Zeichen“)"},
         {"Strg+B", "Bruch einsetzen – Cursor steht im Zähler"},
+        {"Maus ziehen / Umschalt+Pfeile", "markieren (Doppelklick: ein Wort/eine Zahl); Tippen ersetzt die Auswahl"},
+        {"Strg+A / Strg+C / Strg+X / Strg+V", "alles markieren / kopieren / ausschneiden / einfügen (Systemzwischenablage)"},
         {"Strg+,", "Einstellungen"},
         {"F2", "Mathe-Ansicht ↔ Rohtext"},
         {"Alt+↑  Alt+↓", "doppelt unterstrichenes Ergebnis einer anderen Zeile einfügen (Tab bestätigt)"},

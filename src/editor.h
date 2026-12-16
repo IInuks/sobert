@@ -73,6 +73,9 @@ protected:
     void inputMethodEvent(QInputMethodEvent *e) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery q) const override;
     void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     bool focusNextPrevChild(bool) override { return false; }
     void resizeEvent(QResizeEvent *) override { ensureVisible(); }
@@ -105,6 +108,11 @@ private:
     QString lastSearch;
     QString msg;
     bool msgError = false;
+
+    // Markieren wie in normalen Editoren (Maus, Umschalt+Pfeile, Strg+A/C/X/V)
+    bool selFromInsert = false; // Auswahl kam aus dem Einfügemodus -> danach dorthin zurück
+    bool dragging = false;
+    Pos dragFrom;               // Maus: Stelle zwischen zwei Zeichen, an der gedrückt wurde
 
     // Undo
     std::vector<Snapshot> undoStack, redoStack;
@@ -139,6 +147,11 @@ private:
     void yank(const QString &t, bool linewise);
     void paste(bool before);
     void applyOperator(QChar op, const Motion &m);
+    bool keySelection(QKeyEvent *e); // Strg+A/C/X/V, Umschalt+Pfeile, Tippen ersetzt Auswahl
+    void selectionRange(Pos &a, Pos &b, bool *linewise) const; // [a, b)
+    void startSelection();
+    void endSelection();
+    void pasteClipboard();
     void deleteLines(int r1, int r2, bool toReg);
     void joinLines(int n);
 
@@ -197,5 +210,6 @@ private:
     std::optional<std::pair<int, QString>> bracketValue() const; // 1+1(2+2) -> Ergebnis der Klammer
     void acceptFrac();
     int colAtX(int r, double x) const;
+    Pos posAt(QPointF pt) const;   // Mausposition -> Zeile/Spalte
     void ensureVisible();
 };

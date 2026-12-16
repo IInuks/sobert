@@ -126,7 +126,10 @@ void Editor::setMode(Mode m) {
         insertStart = {lines, row, col};
         insertDirty = false;
     }
-    if ((m == Visual || m == VisualLine) && mode_ != Visual && mode_ != VisualLine) anchor = {row, col};
+    if ((m == Visual || m == VisualLine) && mode_ != Visual && mode_ != VisualLine) {
+        anchor = {row, col};
+        selFromInsert = mode_ == Insert;
+    }
     mode_ = m;
     pending.clear();
     count = 0;
@@ -176,6 +179,13 @@ void Editor::yank(const QString &t, bool linewise) {
 }
 
 void Editor::paste(bool before) {
+    // in einem anderen Programm kopiert? Dann das einfügen
+    QString cb = QGuiApplication::clipboard()->text();
+    cb.remove('\r');
+    if (!cb.isEmpty() && cb != (regLinewise ? reg + "\n" : reg)) {
+        regLinewise = cb.endsWith('\n');
+        reg = regLinewise ? cb.chopped(1) : cb;
+    }
     if (reg.isEmpty() && !regLinewise) { message("Zwischenablage ist leer"); return; }
     int n = std::max(1, count);
     modify();
@@ -194,6 +204,166 @@ void Editor::paste(bool before) {
         col = std::max(0, col - 1);
     }
     clampCursor();
+}
+
+// ================= Markieren (Maus, Umschalt+Pfeile, Strg+A/C/X/V) =================
+
+void Editor::selectionRange(Pos &a, Pos &b, bool *linewise) const {
+    a = anchor;
+    b = {row, col};
+    if (b < a) std::swap(a, b);
+    bool lw = mode_ == VisualLine;
+    if (lw) {
+        a.c = 0;
+        b.c = lines[b.r].size();
+    } else {
+        b.c = std::min(int(lines[b.r].size()), b.c + 1);
+    }
+    if (linewise) *linewise = lw;
+}
+
+void Editor::startSelection() {
+    if (mode_ != Visual && mode_ != VisualLine) setMode(Visual);
+}
+
+void Editor::endSelection() {
+    if (mode_ != Visual && mode_ != VisualLine) return;
+    setMode(selFromInsert ? Insert : Normal);
+}
+
+void Editor::pasteClipboard() {
+    QString t = QGuiApplication::clipboard()->text();
+    t.remove('\r');
+    if (t.isEmpty()) { message("Zwischenablage ist leer"); return; }
+    modify();
+    insertText(t);
+    if (mode_ != Insert) col = std::max(0, col - 1);
+    clampCursor();
+}
+
+bool Editor::keySelection(QKeyEvent *e) {
+    bool ctrl = e->modifiers() & Qt::ControlModifier;
+    bool shift = e->modifiers() & Qt::ShiftModifier;
+    bool vis = mode_ == Visual || mode_ == VisualLine;
+    int k = e->key();
+    int last = lines.size() - 1;
+
+    if (ctrl && k == Qt::Key_A) {
+        startSelection();
+        mode_ = Visual;
+        anchor = {0, 0};
+        row = last;
+        col = lines[last].size();
+        clampCursor();
+        message("Alles markiert – Strg+C kopiert, Strg+X schneidet aus");
+        return true;
+    }
+    if (ctrl && (k == Qt::Key_C || k == Qt::Key_X)) {
+        if (!vis) { message("Nichts markiert (mit der Maus ziehen oder Umschalt+Pfeile)"); return true; }
+        Pos a, b;
+        bool lw;
+        selectionRange(a, b, &lw);
+        if (k == Qt::Key_C) {
+            yank(lw ? lines.mid(a.r, b.r - a.r + 1).join('\n') : rangeText(a, b), lw);
+            // Einfügemodus: Cursor hinter die Auswahl (wie in normalen Editoren), sonst an den Anfang
+            if (selFromInsert && !lw) { row = b.r; col = b.c; }
+            else { row = a.r; col = a.c; }
+            endSelection();
+            message("Kopiert");
+            return true;
+        }
+        modify();
+        if (lw) {
+            yank(lines.mid(a.r, b.r - a.r + 1).join('\n'), true);
+            for (int r = b.r; r >= a.r; --r) lines.removeAt(r);
+            if (lines.isEmpty()) lines << QString();
+            row = std::min(a.r, int(lines.size()) - 1);
+            col = 0;
+        } else {
+            yank(rangeText(a, b), false);
+            removeRange(a, b);
+        }
+        endSelection();
+        clampCursor();
+        message("Ausgeschnitten");
+        return true;
+    }
+    if (ctrl && k == Qt::Key_V) {
+        if (vis) {
+            Pos a, b;
+            bool lw;
+            selectionRange(a, b, &lw);
+            modify();
+            if (lw) {
+                for (int r = b.r; r > a.r; --r) lines.removeAt(r);
+                lines[a.r].clear();
+                a.c = 0;
+            }
+            removeRange(a, a.r == b.r || lw ? Pos{a.r, lw ? 0 : b.c} : b);
+            endSelection();
+            row = a.r;
+            col = a.c;
+        }
+        pasteClipboard();
+        return true;
+    }
+
+    // Umschalt+Pfeile markieren
+    bool arrow = k == Qt::Key_Left || k == Qt::Key_Right || k == Qt::Key_Up || k == Qt::Key_Down ||
+                 k == Qt::Key_Home || k == Qt::Key_End;
+    if (shift && !ctrl && arrow && (vis || mode_ == Insert || mode_ == Normal)) {
+        if (!vis) {
+            int c0 = col;
+            bool back = k == Qt::Key_Left || k == Qt::Key_Home || k == Qt::Key_Up;
+            setMode(Visual);
+            int len = lines[row].size();
+            col = back ? std::max(0, c0 - 1) : std::clamp(c0, 0, std::max(0, len - 1));
+            anchor = {row, col};
+            if (k == Qt::Key_Left || k == Qt::Key_Right) return true; // erstes Zeichen ist markiert
+        }
+        int len = lines[row].size();
+        switch (k) {
+        case Qt::Key_Left:
+            if (col > 0) --col;
+            else if (row > 0) { --row; col = lines[row].size(); }
+            break;
+        case Qt::Key_Right:
+            if (col < len - 1) ++col;
+            else if (row < last) { ++row; col = 0; }
+            break;
+        case Qt::Key_Up: if (row > 0) --row; break;
+        case Qt::Key_Down: if (row < last) ++row; break;
+        case Qt::Key_Home: col = 0; break;
+        case Qt::Key_End: col = len; break;
+        }
+        clampCursor();
+        return true;
+    }
+
+    // Auswahl aus dem Einfügemodus: Tippen ersetzt sie, Rücktaste/Entf löscht sie
+    if (vis && selFromInsert && !ctrl && !(e->modifiers() & Qt::AltModifier)) {
+        bool del = k == Qt::Key_Backspace || k == Qt::Key_Delete;
+        QString t = e->text();
+        bool typed = !t.isEmpty() && t[0].isPrint();
+        if (!del && !typed) return false;
+        Pos a, b;
+        bool lw;
+        selectionRange(a, b, &lw);
+        modify();
+        if (lw) {
+            for (int r = b.r; r > a.r; --r) lines.removeAt(r);
+            lines[a.r].clear();
+            row = a.r; col = 0;
+        } else {
+            removeRange(a, b);
+        }
+        setMode(Insert);
+        row = a.r;
+        col = lw ? 0 : a.c;
+        if (typed) keyInsert(e);
+        return true;
+    }
+    return false;
 }
 
 void Editor::deleteLines(int r1, int r2, bool toReg) {
@@ -425,6 +595,13 @@ void Editor::keyPressEvent(QKeyEvent *e) {
         update();
         return;
     }
+    if (mode_ != Command && mode_ != Search && keySelection(e)) {
+        pickRow = -1;
+        dropEmptyMark();
+        ensureVisible();
+        update();
+        return;
+    }
     if (pickRow >= 0 && !altArrow && e->key() != Qt::Key_Tab && e->key() != Qt::Key_Alt) {
         // Ergebnis-Vorschlag: Esc bricht nur ihn ab, jede andere Taste verwirft ihn und wirkt normal
         pickRow = -1;
@@ -626,7 +803,8 @@ void Editor::keyNormal(QKeyEvent *e) {
 void Editor::keyVisual(QKeyEvent *e) {
     QString k = keyName(e);
     if (e->key() == Qt::Key_Escape || (k == "v" && mode_ == Visual) || (k == "V" && mode_ == VisualLine)) {
-        setMode(Normal);
+        if (e->key() == Qt::Key_Escape) endSelection();
+        else setMode(Normal);
         return;
     }
     if (k == "v") { mode_ = Visual; return; }
@@ -1942,11 +2120,8 @@ void Editor::paintEvent(QPaintEvent *) {
 
 // ================= Maus =================
 
-void Editor::mousePressEvent(QMouseEvent *e) {
-    setFocus();
-    double y = 0, my = e->position().y();
-    if (my >= textHeight()) return;
-    if (mode_ == Command || mode_ == Search || mode_ == Visual || mode_ == VisualLine) setMode(Normal);
+Editor::Pos Editor::posAt(QPointF pt) const {
+    double y = 0, my = std::min(pt.y(), textHeight() - 1);
     int target = lines.size() - 1;
     double rowBase = 0;
     for (int r = topLine; r < lines.size(); ++r) {
@@ -1955,23 +2130,78 @@ void Editor::mousePressEvent(QMouseEvent *e) {
         if (my < y + h) { target = r; break; }
         y += h;
     }
-    double rx = e->position().x() - (gutterWidth() + 8 - hOffset);
-    bool pretty = !isRaw(target);
-    std::vector<layout::Stop> st = pretty ? stopsFor(target) : std::vector<layout::Stop>{};
-    row = target;
-    if (pretty && !st.empty() && !isRaw(row)) {
+    double rx = pt.x() - (gutterWidth() + 8 - hOffset);
+    Pos p{target, 0};
+    std::vector<layout::Stop> st = isRaw(target) ? std::vector<layout::Stop>{} : stopsFor(target);
+    if (!st.empty()) {
         // nächste Cursor-Stelle in der gesetzten Zeile (auch Zähler/Nenner)
         double ry = my - rowBase, best = 1e18;
         for (auto &s : st) {
             double dy = ry < s.top ? s.top - ry : ry > s.bottom ? ry - s.bottom : 0;
             double d = std::abs(s.x - rx) + dy * 3 - s.prio * 0.5;
-            if (d < best) { best = d; col = s.pos; }
+            if (d < best) { best = d; p.c = s.pos; }
         }
     } else {
-        col = colAtX(row, rx);
+        p.c = colAtX(target, rx);
     }
+    p.c = std::clamp(p.c, 0, int(lines[target].size()));
+    return p;
+}
+
+void Editor::mousePressEvent(QMouseEvent *e) {
+    setFocus();
+    if (e->position().y() >= textHeight()) return;
+    if (mode_ == Visual || mode_ == VisualLine) endSelection();
+    if (mode_ == Command || mode_ == Search) setMode(Normal);
+    Pos p = posAt(e->position());
+    row = p.r;
+    col = p.c;
+    dragging = e->button() == Qt::LeftButton;
+    dragFrom = p;
     clampCursor();
     ensureVisible();
+    update();
+}
+
+void Editor::mouseMoveEvent(QMouseEvent *e) {
+    if (!dragging || !(e->buttons() & Qt::LeftButton)) return;
+    Pos p = posAt(e->position());
+    bool vis = mode_ == Visual || mode_ == VisualLine;
+    if (p == dragFrom && !vis) return;
+    startSelection();
+    // Maus markiert zwischen zwei Zeichen [lo, hi); Visual zählt das Endzeichen mit
+    Pos lo = dragFrom, hi = p;
+    bool back = hi < lo;
+    if (back) std::swap(lo, hi);
+    Pos end = hi;
+    if (end.c > 0) --end.c;
+    else if (end.r > lo.r) { --end.r; end.c = lines[end.r].size(); }
+    if (back) { anchor = end; row = lo.r; col = lo.c; }
+    else { anchor = lo; row = end.r; col = end.c; }
+    clampCursor();
+    ensureVisible();
+    update();
+}
+
+void Editor::mouseReleaseEvent(QMouseEvent *) {
+    dragging = false;
+}
+
+void Editor::mouseDoubleClickEvent(QMouseEvent *e) {
+    // Doppelklick markiert ein Wort / eine Zahl
+    if (e->position().y() >= textHeight()) return;
+    if (mode_ == Visual || mode_ == VisualLine) endSelection();
+    Pos p = posAt(e->position());
+    if (lines[p.r].isEmpty()) return;
+    row = p.r;
+    col = std::min(p.c, int(lines[p.r].size()) - 1);
+    Pos a, b;
+    if (!innerWord(a, b)) return;
+    setMode(Visual);
+    anchor = a;
+    row = b.r;
+    col = std::max(a.c, b.c - 1);
+    dragging = false;
     update();
 }
 
