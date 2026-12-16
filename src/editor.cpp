@@ -1211,9 +1211,19 @@ void Editor::toggleRaw() {
 
 // ================= Mathe =================
 
+// Zeile nur aus "//": trennt die Datei in Abschnitte, Variablen von oben gelten darunter nicht
+static bool isSectionBreak(const QString &line) {
+    QString t = line.trimmed();
+    if (t.size() < 2) return false;
+    for (QChar c : t)
+        if (c != '/') return false;
+    return true;
+}
+
 math::Defs Editor::defsBefore(int r, int depth) const {
     math::Defs d;
     for (int i = 0; i < std::min(r, int(lines.size())); ++i) {
+        if (isSectionBreak(lines[i])) { d.clear(); continue; }
         const QString l = layout::stripResultMark(lines[i]);
         QString line = (depth < 6 && l.contains('@')) ? expandRefs(l, i, depth + 1) : l;
         if (auto def = math::definition(line, d)) d[def->first] = def->second;
@@ -1227,6 +1237,7 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
     std::vector<QString> out(upTo);
     math::Defs d;
     for (int i = 0; i < upTo; ++i) {
+        if (isSectionBreak(lines[i])) { d.clear(); continue; }
         const QString l = layout::stripResultMark(lines[i]);
         QString line = l.contains('@') ? expandRefs(l, i, 1) : l;
         int bar = line.indexOf('|');
@@ -1607,7 +1618,7 @@ void Editor::pickResult(int dir) {
 // ================= Zeichnen =================
 
 bool Editor::isRaw(int r) const {
-    if (rawAll || lines[r].isEmpty()) return true;
+    if (rawAll || lines[r].isEmpty() || isSectionBreak(lines[r])) return true;
     if (r == row && !cfg.liveCursor) return true;
     if (mode_ == Visual || mode_ == VisualLine) {
         int a = std::min(anchor.r, row), b = std::max(anchor.r, row);
@@ -2020,7 +2031,16 @@ void Editor::paintEvent(QPaintEvent *) {
             }
             p.setFont(fnt);
             p.setPen(FG);
-            p.drawText(QPointF(x0, base), s);
+            if (isSectionBreak(s) && r != row) {
+                // Abschnittstrenner als Linie über die ganze Breite
+                QColor lc = GUTTER;
+                double my = base - fm.ascent() * 0.35;
+                p.setPen(QPen(lc, std::max(1.0, fm.height() * 0.06)));
+                p.drawLine(QPointF(x0, my), QPointF(width() - 8, my));
+                p.setPen(FG);
+            } else {
+                p.drawText(QPointF(x0, base), s);
+            }
 
             if (r == row) {
                 double cx = x0 + xOfCol(r, col);

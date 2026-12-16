@@ -154,6 +154,8 @@ Alle Funktionen sind auch im Strg+K-Menü unter „Funktionen“ (Suche: „sin�
 <p><code>a=10</code> in einer Zeile definiert <code>a</code> für alle Zeilen darunter.
 Danach ergibt <code>a·2=</code> den Vorschlag <code>20</code>. Auch <code>b=2a+1</code> geht.
 Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> zeigt alle).</p>
+<p>Eine Zeile nur mit <code>//</code> teilt die Datei in Abschnitte (wird als Linie gezeigt):
+darunter sind alle Variablen von oben vergessen, <code>a</code> kann neu definiert werden.</p>
 <p>Namen dürfen auch länger sein: <code>xl=1+1</code> definiert <code>xl</code> (= 2), genauso <code>rp1=7</code>.
 Ein definierter Name gilt vor einzelnen Buchstaben: <code>xl</code> ist dann 2, nicht <code>x·l</code>.
 Ist <code>xl</code> nicht definiert, bleibt es <code>x·l</code> wie bisher.

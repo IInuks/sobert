@@ -314,6 +314,16 @@ int main(int argc, char **argv) {
     reset(e); keys(e, "i5000*1.03^n =8000 |:5000"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "Umformen mit Unbekannter in der Hochzahl", "5000*1.03^(n)=8000 |:5000\n1.03^(n)=1.6");
 
+    // "//" trennt Abschnitte: Variablen von oben gelten darunter nicht
+    e.setText("a=10\na+1="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "Variable ohne Trenner", "a=10\na+1=11");
+    e.setText("a=10\n//\na+1="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "// trennt Variablen (Tab = nur Einrückung)", "a=10\n//\na+1=    ");
+    e.setText("a=10\n//\na=3\na+1="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "neue Variable nach //", "a=10\n//\na=3\na+1=4");
+    e.setText("a=10\n//\nx=1\na=2"); keys(e, "gg");
+    e.grab().save("build/trenner.png");
+
     // Markieren + Kopieren/Einfügen
     {
         auto *cb = QGuiApplication::clipboard();
