@@ -9,6 +9,12 @@
 #include <QRegularExpression>
 #include <QWheelEvent>
 
+// Kommentarzeile "// …": wird nicht gerechnet und trennt die Datei in Abschnitte –
+// Variablen von oben gelten darunter nicht mehr
+static bool isComment(const QString &line) {
+    return line.trimmed().startsWith("//");
+}
+
 namespace {
 QColor modeColor(Editor::Mode m, const Theme &t) {
     switch (m) {
@@ -971,7 +977,8 @@ void Editor::keyInsert(QKeyEvent *e) {
     QString t = e->text();
     if (!t.isEmpty() && t[0].isPrint() && t != "." && layout::hasResultMark(lines[row]) && col >= lines[row].size() - 1)
         col = lines[row].size() - 2; // am Ende einer unterstrichenen Zeile vor die ".." schreiben
-    if (t == " " && cfg.spaceExit) {
+    const bool comment = isComment(lines[row]);
+    if (t == " " && cfg.spaceExit && !comment) {
         // Leertaste: aus Bruch / Hochzahl heraus
         if (auto end = layout::spaceExit(lines[row], col, lopts())) {
             QString &l = lines[row];
@@ -992,11 +999,11 @@ void Editor::keyInsert(QKeyEvent *e) {
     if (!t.isEmpty() && t[0].isPrint() && !(e->modifiers() & Qt::AltModifier)) {
         const QString &ln = lines[row];
         QChar next = col < ln.size() ? ln[col] : QChar();
-        if (cfg.autoClose && t.size() == 1 && (t == ")" || t == "]") && next == t[0]) {
+        if (cfg.autoClose && !comment && t.size() == 1 && (t == ")" || t == "]") && next == t[0]) {
             ++col; // schließende Klammer überspringen
             return;
         }
-        if (cfg.autoClose && t == "=" && (next == ')' || next == ']')) {
+        if (cfg.autoClose && !comment && t == "=" && (next == ')' || next == ']')) {
             // "=" gehört hinter die Klammern: √(30²+5² |) -> √(30²+5²) =
             QString &l = lines[row];
             int j = col;
@@ -1011,7 +1018,7 @@ void Editor::keyInsert(QKeyEvent *e) {
         }
         modify();
         insertText(normalizeInput(t));
-        if (cfg.autoClose && (t == "(" || t == "[") && (next.isNull() || next.isSpace() || QString(")]=+-*/·:|").contains(next))) {
+        if (cfg.autoClose && !comment && (t == "(" || t == "[") && (next.isNull() || next.isSpace() || QString(")]=+-*/·:|").contains(next))) {
             insertText(t == "(" ? ")" : "]");
             --col;
         }
@@ -1211,19 +1218,10 @@ void Editor::toggleRaw() {
 
 // ================= Mathe =================
 
-// Zeile nur aus "//": trennt die Datei in Abschnitte, Variablen von oben gelten darunter nicht
-static bool isSectionBreak(const QString &line) {
-    QString t = line.trimmed();
-    if (t.size() < 2) return false;
-    for (QChar c : t)
-        if (c != '/') return false;
-    return true;
-}
-
 math::Defs Editor::defsBefore(int r, int depth) const {
     math::Defs d;
     for (int i = 0; i < std::min(r, int(lines.size())); ++i) {
-        if (isSectionBreak(lines[i])) { d.clear(); continue; }
+        if (isComment(lines[i])) { d.clear(); continue; }
         const QString l = layout::stripResultMark(lines[i]);
         QString line = (depth < 6 && l.contains('@')) ? expandRefs(l, i, depth + 1) : l;
         if (auto def = math::definition(line, d)) d[def->first] = def->second;
@@ -1237,7 +1235,7 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
     std::vector<QString> out(upTo);
     math::Defs d;
     for (int i = 0; i < upTo; ++i) {
-        if (isSectionBreak(lines[i])) { d.clear(); continue; }
+        if (isComment(lines[i])) { d.clear(); continue; }
         const QString l = layout::stripResultMark(lines[i]);
         QString line = l.contains('@') ? expandRefs(l, i, 1) : l;
         int bar = line.indexOf('|');
@@ -1257,7 +1255,7 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
 
 // Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt
 std::optional<QString> Editor::lineValue(int r, int depth) const {
-    if (r < 0 || r >= lines.size() || depth > 6) return std::nullopt;
+    if (r < 0 || r >= lines.size() || depth > 6 || isComment(lines[r])) return std::nullopt;
     QString line = layout::stripResultMark(lines[r]);
     int bar = line.indexOf('|');
     if (bar >= 0) line = line.left(bar);
@@ -1392,6 +1390,7 @@ QString Editor::ghost() const {
     if (mode_ == Insert && pickRow >= 0) return pickText;
     if (mode_ != Insert || dismissed) return {};
     const QString &line = lines[row];
+    if (isComment(line)) return {};
     if (col != line.size()) return {};
     if (pendingRow == row && pendingLine.startsWith(line) && pendingLine != line)
         return pendingLine.mid(line.size());
@@ -1417,6 +1416,7 @@ QString Editor::findEquation(int r, const QString &beforePipe) const {
 // false = normale neue Zeile; errMsg gesetzt = Fehler (Umformung klappt nicht).
 bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QString *errMsg) const {
     const QString line = lines[r];
+    if (isComment(line)) return false;
     int bar = line.indexOf('|');
     QString suggestion, msg;
     int prefixLen = 0; // so viel vom Vorschlag wird sofort eingefügt ("= ")
@@ -1520,7 +1520,7 @@ QString Editor::inlineEnterSuggestion() const {
 
 // ^ öffnet eine Hochzahl: 2^ -> 2^(|), Leertaste/Tab geht wieder heraus
 bool Editor::typeCaret() {
-    if (!cfg.expMode || col == 0) return false;
+    if (!cfg.expMode || col == 0 || isComment(lines[row])) return false;
     const QString &s = lines[row];
     int bar = s.indexOf('|');
     if (bar >= 0 && bar < col) return false; // Umformung "| ^2" bleibt wie getippt
@@ -1535,6 +1535,7 @@ bool Editor::typeCaret() {
 }
 
 int Editor::resultCol(int r) const {
+    if (isComment(lines[r])) return -1;
     QString l = layout::stripResultMark(lines[r]);
     int bar = l.indexOf('|');
     if (bar >= 0) l = l.left(bar);
@@ -1618,7 +1619,7 @@ void Editor::pickResult(int dir) {
 // ================= Zeichnen =================
 
 bool Editor::isRaw(int r) const {
-    if (rawAll || lines[r].isEmpty() || isSectionBreak(lines[r])) return true;
+    if (rawAll || lines[r].isEmpty() || isComment(lines[r])) return true;
     if (r == row && !cfg.liveCursor) return true;
     if (mode_ == Visual || mode_ == VisualLine) {
         int a = std::min(anchor.r, row), b = std::max(anchor.r, row);
@@ -1680,7 +1681,7 @@ double Editor::cursorX() const {
 }
 
 bool Editor::fracOffer() const {
-    if (mode_ != Insert || !cfg.autoFrac || cfg.allSlashFrac || col < 2) return false;
+    if (mode_ != Insert || !cfg.autoFrac || cfg.allSlashFrac || col < 2 || isComment(lines[row])) return false;
     const QString &s = lines[row];
     if (s[col - 1] != '/') return false;
     if (col < s.size() && s[col] == '(') return false;
@@ -1814,7 +1815,7 @@ void Editor::startEditing(bool atEnd) {
 
 // Direkt vor dem Cursor steht @2 / @-1 / @ oder eine definierte Variable -> ihr Wert
 std::optional<std::pair<int, QString>> Editor::tokenValue() const {
-    if (mode_ != Insert || col == 0 || pickRow >= 0) return std::nullopt;
+    if (mode_ != Insert || col == 0 || pickRow >= 0 || isComment(lines[row])) return std::nullopt;
     const QString &s = lines[row];
     if (col < s.size() && (s[col].isLetterOrNumber() || s[col] == '_')) return std::nullopt;
     auto number = [this](const QString &v, int r) -> QString {
@@ -1885,6 +1886,7 @@ std::optional<std::pair<int, QString>> Editor::tokenValue() const {
 // (sin(30) -> 0.5), Klammern von Hochzahlen und Brüchen behalten ihre Klammern (^(3), (4)/(5)).
 std::optional<std::pair<int, QString>> Editor::bracketValue() const {
     const QString &s = lines[row];
+    if (isComment(s)) return std::nullopt;
     int close = col - 1;
     int depth = 0, open = -1;
     for (int k = close; k >= 0; --k) {
@@ -2031,12 +2033,23 @@ void Editor::paintEvent(QPaintEvent *) {
             }
             p.setFont(fnt);
             p.setPen(FG);
-            if (isSectionBreak(s) && r != row) {
-                // Abschnittstrenner als Linie über die ganze Breite
-                QColor lc = GUTTER;
+            if (isComment(s) && r != row) {
+                // Kommentar: Text gedämpft, danach eine Linie bis zum Rand (Abschnittstrenner)
+                QString txt = s.trimmed().mid(2).trimmed();
+                while (txt.startsWith('/')) txt = txt.mid(1).trimmed();
                 double my = base - fm.ascent() * 0.35;
-                p.setPen(QPen(lc, std::max(1.0, fm.height() * 0.06)));
-                p.drawLine(QPointF(x0, my), QPointF(width() - 8, my));
+                double lx = x0;
+                p.setPen(GUTTER);
+                if (!txt.isEmpty()) {
+                    QFont cf = fnt;
+                    cf.setItalic(true);
+                    p.setFont(cf);
+                    p.drawText(QPointF(x0, base), txt);
+                    lx = x0 + QFontMetricsF(cf).horizontalAdvance(txt) + fm.horizontalAdvance(' ');
+                    p.setFont(fnt);
+                }
+                p.setPen(QPen(GUTTER, std::max(1.0, fm.height() * 0.06)));
+                if (lx < width() - 8) p.drawLine(QPointF(lx, my), QPointF(width() - 8, my));
                 p.setPen(FG);
             } else {
                 p.drawText(QPointF(x0, base), s);

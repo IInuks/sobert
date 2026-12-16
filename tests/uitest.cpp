@@ -321,7 +321,11 @@ int main(int argc, char **argv) {
     check(e, "// trennt Variablen (Tab = nur Einrückung)", "a=10\n//\na+1=    ");
     e.setText("a=10\n//\na=3\na+1="); keys(e, "GA"); key(e, Qt::Key_Tab);
     check(e, "neue Variable nach //", "a=10\n//\na=3\na+1=4");
-    e.setText("a=10\n//\nx=1\na=2"); keys(e, "gg");
+    e.setText("a=10\n// Aufgabe 2: a=5\na+1="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "Kommentar mit Text: wird ignoriert, trennt trotzdem", "a=10\n// Aufgabe 2: a=5\na+1=    ");
+    e.setText(""); keys(e, "i// 1+1=2^x (a"); key(e, Qt::Key_Tab);
+    check(e, "im Kommentar keine Hilfen", "// 1+1=2^x (a    ");
+    e.setText("a=10\n// Aufgabe 2 – Zinsen\nx=1\n//\na=2"); keys(e, "gg");
     e.grab().save("build/trenner.png");
 
     // Markieren + Kopieren/Einfügen
