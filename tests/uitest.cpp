@@ -49,11 +49,13 @@ int main(int argc, char **argv) {
     reset(e); keys(e, "i1+1="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "1+1= Enter", "1+1=\n= 2");
     reset(e); keys(e, "i1+1=2 ="); key(e, Qt::Key_Tab);
-    check(e, "1+1=2 = Tab ohne Enter", "1+1=2 =\n2=2");
+    check(e, "1+1=2 = Tab ohne Enter", "1+1=2 = 2=2");
     reset(e); keys(e, "i2a+3a+b=7="); key(e, Qt::Key_Tab);
-    check(e, "Gleichung = Tab ohne Enter", "2a+3a+b=7=\n5a+b=7");
+    check(e, "Gleichung = Tab ohne Enter", "2a+3a+b=7=5a+b=7");
     reset(e); keys(e, "i3*4+2a+a ="); key(e, Qt::Key_Tab);
-    check(e, "Rechnung = Tab ohne Enter", "3*4+2a+a =\n= 12+3a");
+    check(e, "Rechnung = Tab ohne Enter", "3*4+2a+a = 12+3a");
+    reset(e); keys(e, "i7+b=c ="); key(e, Qt::Key_Tab);
+    check(e, "nichts zusammenzufassen: kein Vorschlag", "7+b=c =    ");
     reset(e); keys(e, "ia=2"); key(e, Qt::Key_Return); keys(e, "2a"); key(e, Qt::Key_Tab);
     check(e, "2a Tab -> 2*2", "a=2\n2*2");
     reset(e); keys(e, "ia=2"); key(e, Qt::Key_Return); keys(e, "2*a"); key(e, Qt::Key_Tab);
@@ -263,6 +265,12 @@ int main(int argc, char **argv) {
     e.setText("√(67^(2)+76^(2)) = 101.3163\narctan((76)/(67))=48.6013");
     keys(e, "Go@1∠@2="); key(e, Qt::Key_Tab);
     check(e, "@1∠@2 ungerundet", "√(67^(2)+76^(2)) = 101.3163\narctan((76)/(67))=48.6013\n@1∠@2=67+76i");
+
+    // Enter am Ende eines doppelt unterstrichenen Ergebnisses
+    reset(e); keys(e, "i1+1="); key(e, Qt::Key_Tab); keys(e, ".."); key(e, Qt::Key_Return); keys(e, "3");
+    check(e, "Enter nach 2.. nimmt .. nicht mit", "1+1=2..\n3");
+    reset(e); keys(e, "i1+1="); key(e, Qt::Key_Tab); keys(e, ".."); key(e, Qt::Key_End); key(e, Qt::Key_Return); keys(e, "3");
+    check(e, "End + Enter nach 2..", "1+1=2..\n3");
 
     // Fehlerpunkt bei falscher Gleichung
     e.setText("1+1=2\n1=2\na=5\n2a=11\n√2=1.4142");

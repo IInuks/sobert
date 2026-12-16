@@ -717,13 +717,6 @@ void Editor::keyInsert(QKeyEvent *e) {
             }
             insertText(g);
             pendingRow = -1;
-        } else if (!enterGhost().isEmpty()) {
-            // "1+1=2 =" Tab: wie Enter, und den Vorschlag gleich übernehmen
-            if (handleMathEnter() && pendingRow == row) {
-                insertText(pendingLine.mid(lines[row].size()));
-                pendingRow = -1;
-                msg.clear();
-            }
         } else if (auto tv = tokenValue()) {
             // @2 / Variable vor dem Cursor durch den Wert ersetzen
             modify();
@@ -741,6 +734,8 @@ void Editor::keyInsert(QKeyEvent *e) {
     }
     case Qt::Key_Backtab: return;
     case Qt::Key_Return: case Qt::Key_Enter: {
+        // am Ende einer doppelt unterstrichenen Zeile: die versteckten ".." bleiben oben
+        if (layout::hasResultMark(lines[row]) && col >= lines[row].size() - 2) col = lines[row].size();
         if (handleMathEnter()) return;
         modify();
         QString ind = leadingWs(lines[row]);
@@ -1199,7 +1194,8 @@ QString Editor::ghost() const {
     if (col != line.size()) return {};
     if (pendingRow == row && pendingLine.startsWith(line) && pendingLine != line)
         return pendingLine.mid(line.size());
-    return liveSuggestion();
+    QString live = liveSuggestion();
+    return live.isEmpty() ? inlineEnterSuggestion() : live;
 }
 
 QString Editor::findEquation(int r, const QString &beforePipe) const {
@@ -1294,20 +1290,25 @@ bool Editor::handleMathEnter() {
     return true;
 }
 
-// Zeile endet auf "=" und es gibt kein Ergebnis zum Anhängen: gleich zeigen, was
-// Enter vorschlagen würde ("1+1=2 =" -> ↵ 2=2). Tab = Enter + übernehmen.
-QString Editor::enterGhost() const {
-    if (mode_ != Insert || dismissed || pickRow >= 0 || !cfg.suggestions) return {};
+// Zeile endet auf "=" und es gibt kein Ergebnis zum Anhängen: in derselben Zeile
+// vorschlagen, was Enter vorschlagen würde ("1+1=2 =" -> " 2=2", "3*4+2a+a =" -> " 12+3a").
+QString Editor::inlineEnterSuggestion() const {
+    if (!cfg.suggestions || !cfg.simplify) return {};
     const QString &line = lines[row];
-    if (col != line.size() || line.contains('|')) return {};
+    if (line.contains('|')) return {};
     QString t = line;
     while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
-    if (!t.endsWith('=')) return {};
-    if (!ghost().isEmpty() || math::looksLikeText(t)) return {};
-    QString sug;
+    if (!t.endsWith('=') || math::looksLikeText(t)) return {};
+    QString sug, msg;
     int prefix = 0;
-    if (!enterPlan(row, &sug, &prefix, nullptr, nullptr) || sug.size() <= prefix) return {};
-    return sug.trimmed();
+    if (!enterPlan(row, &sug, &prefix, &msg, nullptr)) return {};
+    sug = sug.trimmed();
+    if (sug.startsWith('=')) sug = sug.mid(1).trimmed();     // Rechnung: "= 12+3a"
+    else if (msg != "Tab übernimmt die zusammengefasste Gleichung") return {}; // nur abschreiben: nichts
+    if (sug.isEmpty()) return {};
+    bool spaceBeforeEq = t.size() >= 2 && t[t.size() - 2].isSpace();
+    bool needSpace = (math::detectStyle(t).spaced || spaceBeforeEq) && !line.back().isSpace();
+    return (needSpace ? " " : "") + sug;
 }
 
 // ^ öffnet eine Hochzahl: 2^ -> 2^(|), Leertaste/Tab geht wieder heraus
@@ -1575,15 +1576,6 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
             return;
         }
         p.drawText(QPointF(x + 1, base), g);
-    } else if (QString eg = enterGhost(); !eg.isEmpty()) {
-        p.setFont(fnt);
-        QFontMetricsF fm(fnt);
-        QString arrow = "  ↵ ";
-        p.drawText(QPointF(x + 1, base), arrow + eg);
-        QFont f = fnt;
-        f.setPointSizeF(fnt.pointSizeF() * 0.75);
-        p.setFont(f);
-        p.drawText(QPointF(x + 1 + fm.horizontalAdvance(arrow + eg) + 10, base), "(Tab)");
     } else if (auto tv = tokenValue()) {
         QFont f = fnt;
         f.setPointSizeF(fnt.pointSizeF() * 0.8);

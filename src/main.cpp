@@ -171,8 +171,8 @@ Mit Variablen genauso: <code>2a+3a+b=7 =</code> → <code>5a+b=7</code>.</p>
 <p>Rechnung ohne Gleichung: <code>3·4+2a+a =</code> und <b>Enter</b> → die nächste Zeile beginnt mit
 <code>= </code> und schlägt <code>12+3a</code> vor. Ist nichts zusammenzufassen, aber die Variablen sind
 definiert, wird der Wert vorgeschlagen. <b>Tab</b> übernimmt immer.</p>
-<p>Enter brauchst du dafür nicht: schon nach dem <code>=</code> steht der Vorschlag grau mit ↵ dahinter
-(<code>1+1=2 =</code> → <code>↵ 2=2</code>). <b>Tab</b> macht die neue Zeile und übernimmt ihn.</p>
+<p>Ohne Enter: schon nach dem <code>=</code> steht der Vorschlag grau in derselben Zeile
+(<code>1+1=2 =</code> → <code>2=2</code>, <code>3·4+2a+a =</code> → <code>12+3a</code>). <b>Tab</b> übernimmt ihn.</p>
 
 <h3>Falsche Gleichungen</h3>
 <p>Stimmt eine Zeile nicht (<code>1=2</code>, oder <code>2a=11</code> mit <code>a=5</code>), steht links am Rand ein
