@@ -1000,6 +1000,92 @@ std::optional<QString> simplify(const QString &text) {
     return out.join(st.spaced ? " = " : "=");
 }
 
+// ---------- Teile, die keine Polynome sind (1.03^n, log(5), π, √2) ----------
+
+static bool isSum(const NodeP &n) { return n && (n->kind == Node::Add || n->kind == Node::Sub); }
+
+// Syntaxbaum zurück in Text (zum Wiedereinsetzen der Platzhalter)
+static QString nodeText(const NodeP &n, const Style &st) {
+    if (!n) return {};
+    auto wrapSum = [&](const NodeP &x) { QString t = nodeText(x, st); return isSum(x) || x->kind == Node::Neg ? "(" + t + ")" : t; };
+    switch (n->kind) {
+    case Node::Num: {
+        QString t = formatNumber(n->num, st);
+        return t.contains('/') ? "(" + t + ")" : t;
+    }
+    case Node::Var: return n->name.isEmpty() ? QString(n->var) : n->name;
+    case Node::Word: return (n->func == "split" ? ":" : "") + n->name;
+    case Node::Pi: return QString(PI);
+    case Node::Add: return nodeText(n->a, st) + "+" + nodeText(n->b, st);
+    case Node::Sub: return nodeText(n->a, st) + "-" + wrapSum(n->b);
+    case Node::Mul: return wrapSum(n->a) + "*" + wrapSum(n->b);
+    case Node::Div: return "(" + nodeText(n->a, st) + ")/(" + nodeText(n->b, st) + ")";
+    case Node::Neg: return "-" + wrapSum(n->a);
+    case Node::Pow: {
+        bool plain = n->a->kind == Node::Var || n->a->kind == Node::Pi || n->a->kind == Node::Word ||
+                     (n->a->kind == Node::Num && n->a->num.n >= 0 && !nodeText(n->a, st).contains('/'));
+        QString b = nodeText(n->a, st);
+        return (plain ? b : "(" + b + ")") + "^(" + nodeText(n->b, st) + ")";
+    }
+    case Node::Root: {
+        QString idx = nodeText(n->a, st);
+        QString sign = idx == "2" ? QString(SQRT) : idx == "3" ? QString(CBRT) : idx == "4" ? QString(QDRT)
+                                                  : QString(SQRT) + "[" + idx + "]";
+        return sign + "(" + nodeText(n->b, st) + ")";
+    }
+    case Node::Func: return n->func + "(" + nodeText(n->a, st) + ")";
+    case Node::Deg: return wrapSum(n->a) + QString(QChar(0x00B0));
+    case Node::Polar: return nodeText(n->a, st) + QString(QChar(0x2220)) + nodeText(n->b, st);
+    }
+    return {};
+}
+
+const ushort ATOM0 = 0xE000; // Platzhalter-Buchstaben (privater Unicode-Bereich)
+
+// Alles, was sich nicht als Polynom rechnen lässt, durch einen Platzhalter ersetzen:
+// 5000*1.03^(n) -> 5000·A  (A = "1.03^(n)"); gleiche Teile bekommen denselben Platzhalter
+static NodeP atomize(const NodeP &n, QStringList &atoms, const Style &st) {
+    if (!n || toPoly(n, {})) return n;
+    switch (n->kind) {
+    case Node::Add: case Node::Sub: case Node::Mul: case Node::Div: case Node::Neg: case Node::Pow: {
+        if (n->kind == Node::Pow) {
+            auto e = toPoly(n->b, {});
+            if (!e || !e->isConstant() || !e->constantValue().isInteger()) break; // 1.03^n bleibt ganz
+        }
+        auto c = std::make_shared<Node>(*n);
+        c->a = atomize(n->a, atoms, st);
+        if (n->kind != Node::Neg) c->b = atomize(n->b, atoms, st);
+        if (!c->a || (n->kind != Node::Neg && !c->b)) return nullptr;
+        return c;
+    }
+    default: break;
+    }
+    QString t = nodeText(n, st);
+    int k = atoms.indexOf(t);
+    if (k < 0) { k = atoms.size(); atoms << t; }
+    if (k > 200) return nullptr;
+    return mkVar(QString(QChar(ushort(ATOM0 + k))));
+}
+
+static bool isAtom(QChar c) { return c.unicode() >= ATOM0 && c.unicode() < ATOM0 + 256; }
+
+// Platzhalter wieder durch ihren Text ersetzen, mit * und Klammern wo nötig
+static QString restoreAtoms(const QString &s, const QStringList &atoms) {
+    QString out;
+    for (int i = 0; i < s.size(); ++i) {
+        QChar c = s[i];
+        if (!isAtom(c)) { out += c; continue; }
+        QString t = atoms.value(c.unicode() - ATOM0);
+        QChar prev = out.isEmpty() ? QChar() : out.back();
+        if (prev.isLetterOrNumber() || prev == ')' || prev == '.' || prev == PI) out += '*';
+        bool powNext = i + 1 < s.size() && s[i + 1] == '^';
+        bool needParens = powNext || t.contains(QChar(0x2220));
+        out += needParens ? "(" + t + ")" : t;
+        if (i + 1 < s.size() && (s[i + 1].isLetterOrNumber() || isAtom(s[i + 1]) || s[i + 1] == '(')) out += '*';
+    }
+    return out;
+}
+
 std::optional<QString> transform(const QString &equation, const QString &opText, QString *error) {
     auto fail = [&](const QString &m) -> std::optional<QString> {
         if (error) *error = m;
@@ -1012,6 +1098,30 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
 
     QString op = opText.trimmed();
     if (op.isEmpty()) return fail("Nach | fehlt die Umformung, z.B. | -b");
+    // | log, | ln, | lg: Logarithmus auf beiden Seiten, Hochzahl kommt nach vorne
+    for (const char *f : {"log", "ln", "lg"}) {
+        if (op.compare(f, Qt::CaseInsensitive) != 0) continue;
+        QString fn = QString(f);
+        QStringList out;
+        for (const QString &side : sides) {
+            QString perr;
+            NodeP sn = parse(side, &perr);
+            if (!sn) return fail("Gleichung: " + perr);
+            if (sn->kind == Node::Pow) {
+                // 1.03^(n) -> n*log(1.03)
+                QString ex = nodeText(sn->b, st);
+                if (auto p = toPoly(sn->b, {})) ex = format(*p, st);
+                bool single = !isSum(sn->b) && !ex.contains('+') && !ex.mid(1).contains('-');
+                out << (single ? ex : "(" + ex + ")") + "*" + fn + "(" + nodeText(sn->a, st) + ")";
+            } else {
+                QString t = nodeText(sn, st);
+                if (auto p = toPoly(sn, {})) t = format(*p, st);
+                out << fn + "(" + t + ")";
+            }
+        }
+        return out.join(st.spaced ? " = " : "=");
+    }
+
     QChar kind = op[0];
     QString arg = op.mid(1).trimmed();
     if (kind == QChar(0x2212) || kind == QChar(0x2013)) kind = '-';
@@ -1034,15 +1144,16 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
         if (!arg.isEmpty()) return fail("Nach | √ kommt nichts mehr");
         kind = 'r';
     } else if (kind != '+' && kind != '-' && kind != '*' && kind != '/' && kind != '^') {
-        return fail("Umformung muss mit + - * / : ^ oder √ beginnen");
+        return fail("Umformung muss mit + - * / : ^ √ oder log/ln beginnen");
     }
 
+    QStringList atoms; // Teile wie 1.03^(n), die unverändert mitgenommen werden
     std::optional<Poly> a;
     if (kind != 'r') {
         QString perr;
         NodeP an = parse(arg, &perr);
         if (!an) return fail("Umformung: " + perr);
-        a = toPoly(an, {});
+        a = toPoly(atomize(an, atoms, st), {});
         if (!a) return fail("Umformung lässt sich nicht exakt rechnen");
     }
 
@@ -1053,8 +1164,8 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
             QString perr;
             NodeP sn = parse(side, &perr);
             if (!sn) return fail("Gleichung: " + perr);
-            auto p = toPoly(sn, none);
-            if (!p) return fail("Gleichung lässt sich nicht exakt umformen (π, Wurzel oder Bruch durch Summe)");
+            auto p = toPoly(atomize(sn, atoms, st), none);
+            if (!p) return fail("Diese Gleichung kann ich nicht umformen");
             Poly r;
             switch (kind.unicode()) {
             case '+': r = add(*p, *a); break;
@@ -1099,7 +1210,7 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
     } catch (const std::exception &e) {
         return fail(QString::fromUtf8(e.what()));
     }
-    return outSides.join(st.spaced ? " = " : "=");
+    return restoreAtoms(outSides.join(st.spaced ? " = " : "="), atoms);
 }
 
 // ---------- Gleichung prüfen ----------

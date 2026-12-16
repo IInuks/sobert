@@ -311,6 +311,9 @@ int main(int argc, char **argv) {
     e.grab().save("build/enter-ghost.png");
 
     // Screenshot mit Mathe-Darstellung
+    reset(e); keys(e, "i5000*1.03^n =8000 |:5000"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Umformen mit Unbekannter in der Hochzahl", "5000*1.03^(n)=8000 |:5000\n1.03^(n)=1.6");
+
     // Markieren + Kopieren/Einfügen
     {
         auto *cb = QGuiApplication::clipboard();

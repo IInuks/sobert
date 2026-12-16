@@ -7,7 +7,7 @@ ausgerechnet, Gleichungen löst du selbst.
 - `1+1=2 =` → grau `2=2` gleich in derselben Zeile (zusammengefasst), **Tab** übernimmt
 - direkt hinter `)` steht grau das Ergebnis der Klammer: `1+1(2+2)` + **Tab** → `1+1*4`
 - falsche Gleichungen (`1=2`) bekommen links am Rand einen roten Punkt
-- `a+b=7 | -b` **Enter** → nächste Zeile schlägt `a=7-b` vor (Umformen)
+- `a+b=7 | -b` **Enter** → nächste Zeile schlägt `a=7-b` vor (Umformen), auch `| log` / `| ln` für Hochzahl-Gleichungen (`1.03^n=1.6`)
 - echte Brüche (**Strg+B**, oder `3/` + Tab), Wurzeln `√ ∛ √[n]()`, Hochzahlen mit `^`
   (**Leertaste** springt aus Bruch und Hochzahl heraus)
 - Funktionen `sin cos tan ln log …` (Grad oder Bogenmaß), komplexe Zahlen `3+4i`, Polarform `5∠53.13`

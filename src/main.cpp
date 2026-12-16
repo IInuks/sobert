@@ -177,6 +177,8 @@ werden ungerundet weitergegeben.</p>
 Die Umformung kann auch allein in der Zeile unter der Gleichung stehen: <code>| ·2</code></p>
 <p>Erlaubt: <code>| +x</code> <code>| -3</code> <code>| ·2</code> <code>| :4</code> <code>| /(a+b)</code>
 <code>| ^2</code> <code>| ²</code> <code>| √</code> <code>| ∛</code> <code>| √[n]</code></p>
+<p>Unbekannte in der Hochzahl: <code>5000·1.03^n=8000 | :5000</code> → <code>1.03^(n)=1.6</code>, dann
+<code>| log</code> (oder <code>| ln</code>) → <code>n·log(1.03)=log(1.6)</code>, dann <code>| :log(1.03)</code>.</p>
 
 <h3>Zusammenfassen mit = Enter</h3>
 <p>Gleichung: <code>1+4+6=11 =</code> und <b>Enter</b> → nächste Zeile schlägt <code>11=11</code> vor.

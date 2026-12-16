@@ -186,6 +186,13 @@ int main() {
     ev("2i+ab", "<keins>");
 
     tr("a+b=7", "-b", "a=7-b");
+    // Unbekannte in der Hochzahl: 1.03^(n) wird als Ganzes mitgenommen, | log holt n herunter
+    tr("5000*1.03^(n)=8000", ":5000", "1.03^(n)=1.6");
+    tr("2*1.03^(n)+3=7", "-3", "2*1.03^(n)=4");
+    tr("1.03^(n)=1.6", "log", "n*log(1.03)=log(1.6)");
+    tr("n*log(1.03)=log(1.6)", ":log(1.03)", "n=(log(1.6))/(log(1.03))");
+    tr("2^(x+1)=8", "ln", "(x+1)*ln(2)=ln(8)");
+    tr("3x+π=10", "-π", "3x=10-π");
     tr("a + b = 7", "-b", "a = 7 - b");
     tr("2x=6", "/2", "x=3");
     tr("2x=6", ":2", "x=3");
@@ -198,7 +205,7 @@ int main() {
     tr("2a+2b=4", "/(a+b)", "2=(4)/(a+b)");
     tr("x=7-b", "^2", "x^2=49-14b+b^2");
     tr("x/3=y", "*3", "x=3y");
-    tr("a=b", "%2", "<Fehler: Umformung muss mit + - * / : ^ oder √ beginnen>");
+    tr("a=b", "%2", "<Fehler: Umformung muss mit + - * / : ^ √ oder log/ln beginnen>");
     tr("x^2=16", "√", "x=4");
     tr("x²=7", "√", "x=√7");
     tr("x^3=a+1", "∛", "x=∛(a+1)");
