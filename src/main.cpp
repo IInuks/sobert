@@ -179,6 +179,9 @@ Die Umformung kann auch allein in der Zeile unter der Gleichung stehen: <code>| 
 <code>| ^2</code> <code>| ²</code> <code>| √</code> <code>| ∛</code> <code>| √[n]</code></p>
 <p>Unbekannte in der Hochzahl: <code>5000·1.03^n=8000 | :5000</code> → <code>1.03^(n)=1.6</code>, dann
 <code>| log</code> (oder <code>| ln</code>) → <code>n·log(1.03)=log(1.6)</code>, dann <code>| :log(1.03)</code>.</p>
+<p>Quadrieren: <code>√(x+7)=x+1 | ^2</code> → <code>x+7=x^2+2x+1</code>. Logarithmieren löst mit den
+Log-Regeln auf: <code>3·2^x=24 | log</code> → <code>log(3)+x·log(2)=log(24)</code>, <code>log(100)</code> wird <code>2</code>.
+Beides ist keine Äquivalenzumformung: am Ende die Probe machen.</p>
 
 <h3>Zusammenfassen mit = Enter</h3>
 <p>Gleichung: <code>1+4+6=11 =</code> und <b>Enter</b> → nächste Zeile schlägt <code>11=11</code> vor.

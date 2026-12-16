@@ -1420,8 +1420,14 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
         suggestion = *res;
         bool evenRoot = op.startsWith(QChar(0x221C)) ||
                         (op.startsWith(QChar(0x221A)) && (!op.contains('[') || op.mid(op.indexOf('[') + 1).toInt() % 2 == 0));
-        msg = (evenRoot ? "Tab übernimmt · Achtung: gerade Wurzel – denk an ± (auch die negative Lösung)"
-                         : "Tab übernimmt die Umformung");
+        QString ex = op.mid(1).trimmed();
+        bool evenPow = op.startsWith(QChar(0x00B2)) || (op.startsWith('^') && ex.toInt() != 0 && ex.toInt() % 2 == 0);
+        bool logOp = op.compare("log", Qt::CaseInsensitive) == 0 || op.compare("ln", Qt::CaseInsensitive) == 0 ||
+                     op.compare("lg", Qt::CaseInsensitive) == 0;
+        msg = evenRoot ? "Tab übernimmt · Achtung: gerade Wurzel – denk an ± (auch die negative Lösung)"
+            : evenPow  ? "Tab übernimmt · Achtung: Quadrieren ist keine Äquivalenzumformung – am Ende die Probe machen"
+            : logOp    ? "Tab übernimmt · Achtung: Logarithmieren geht nur, wenn beide Seiten positiv sind"
+                       : "Tab übernimmt die Umformung";
     } else {
         // "= Enter": zusammenfassen. Gleichung -> nächste Zeile schlägt "11=11" vor,
         // Rechnung -> nächste Zeile beginnt mit "= " und schlägt das Ergebnis vor.
