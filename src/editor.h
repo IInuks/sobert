@@ -28,6 +28,7 @@ public:
         bool spaceExit = true;     // Leertaste springt aus Bruch/Hochzahl
         bool startInsert = true;   // nach Öffnen/Neu im Einfügemodus (Datei: am Ende)
         bool jumpMarked = true;    // Alt+↑↓: nur doppelt unterstrichene Ergebnisse (sonst alle)
+        int decimals = 4;          // Nachkommastellen bei gerundeten Ergebnissen
         QString theme = "Dunkel";
     };
 
@@ -193,6 +194,7 @@ private:
     void drawGhost(QPainter &p, double x, double base) const;
     bool fracOffer() const;
     std::optional<std::pair<int, QString>> tokenValue() const; // @2 / a vor dem Cursor -> (Anfang, Wert)
+    std::optional<std::pair<int, QString>> bracketValue() const; // 1+1(2+2) -> Ergebnis der Klammer
     void acceptFrac();
     int colAtX(int r, double x) const;
     void ensureVisible();

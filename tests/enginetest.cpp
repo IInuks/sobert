@@ -7,7 +7,7 @@ static int fails = 0;
 static void ev(const char *in, const char *want) {
     auto st = math::detectStyle(in);
     math::Defs defs;
-    defs['a'] = math::Value{true, math::Rational(10), 10};
+    defs["a"] = math::Value{true, math::Rational(10), 10};
     auto r = math::evaluate(QString::fromUtf8(in), defs, st);
     QString got = r ? *r : "<keins>";
     bool ok = got == QString::fromUtf8(want);
@@ -15,9 +15,25 @@ static void ev(const char *in, const char *want) {
     printf("%s eval  %-22s -> %s\n", ok ? "ok  " : "FAIL", in, got.toUtf8().constData());
 }
 
+// mit Namen aus mehreren Buchstaben: xl=2, x=3, l=5, rp1=7, abc=4
+static void evn(const char *in, const char *want) {
+    auto st = math::detectStyle(in);
+    math::Defs d;
+    d["xl"] = math::Value{true, math::Rational(2), 2};
+    d["x"] = math::Value{true, math::Rational(3), 3};
+    d["l"] = math::Value{true, math::Rational(5), 5};
+    d["rp1"] = math::Value{true, math::Rational(7), 7};
+    d["abc"] = math::Value{true, math::Rational(4), 4};
+    auto r = math::looksLikeText(QString::fromUtf8(in), d) ? std::nullopt : math::evaluate(QString::fromUtf8(in), d, st);
+    QString got = r ? *r : "<keins>";
+    bool ok = got == QString::fromUtf8(want);
+    if (!ok) ++fails;
+    printf("%s evn   %-22s -> %s\n", ok ? "ok  " : "FAIL", in, got.toUtf8().constData());
+}
+
 static void def(const char *line, const char *want) {
     math::Defs d;
-    d['a'] = math::Value{true, math::Rational(10), 10};
+    d["a"] = math::Value{true, math::Rational(10), 10};
     auto r = math::definition(QString::fromUtf8(line), d);
     QString got = r ? QString(r->first) + "=" + (r->second.exact ? math::formatNumber(r->second.r, {}) : math::formatApprox(r->second.d, {})) : "<keins>";
     bool ok = got == QString::fromUtf8(want);
@@ -35,7 +51,7 @@ static void sim(const char *in, const char *want) {
 
 static void chk(const char *line, bool wantWrong) {
     math::Defs d;
-    d['a'] = math::Value{true, math::Rational(10), 10};
+    d["a"] = math::Value{true, math::Rational(10), 10};
     auto r = math::equationError(QString::fromUtf8(line).split('='), d);
     bool ok = bool(r) == wantWrong;
     if (!ok) ++fails;
@@ -52,6 +68,48 @@ static void tr(const char *eq, const char *op, const char *want) {
 }
 
 int main() {
+    math::setDecimals(6);
+    ev("√2", "1.414214");
+    ev("10/3", "3.333333");
+    math::setDecimals(2);
+    ev("10/3", "3.33");
+    math::setDecimals(4);
+    // Namen aus mehreren Buchstaben
+    evn("xl+1", "3");
+    evn("xl*3", "6");
+    evn("2xl", "4");
+    evn(":xl", "15");
+    evn("2*:xl", "30");
+    evn("xl^2", "4");
+    evn(":xl^2", "75");
+    evn("rp1-1", "6");
+    evn("rp12", "14");
+    evn("abc+1", "5");
+    evn("x+l", "8");
+    evn("xll", "10");
+    evn("10:xl", "5");
+    evn("xsin(30)", "1.5");
+    evn("y+xl", "<keins>");
+    ev("xl^2", "<keins>");
+    sim("xl+lx", "2lx");
+    sim("2xl²", "2l^2x");
+    def("xl=1+1", "xl=2");
+    def("w=2π50=314.1593", "w=314.1593");
+    def("b=1/3=0.3333", "b=1/3");
+    def("b=x+1=6", "b=6");
+    {   // ungerundet gespeichert: w*1000 mit w=2π50 ist 314159.2654, nicht 314159.3
+        math::Defs d;
+        auto w = math::definition("w=2π50=314.1593", d);
+        if (w) d[w->first] = w->second;
+        auto r = math::evaluate("w*1000", d, {});
+        bool ok = r && *r == "314159.2654";
+        if (!ok) ++fails;
+        printf("%s def   w ungerundet           -> %s\n", ok ? "ok  " : "FAIL", r ? r->toUtf8().constData() : "<keins>");
+    }
+    def("rp1 = 3a", "rp1=30");
+    def("2x=4", "<keins>");
+    def(":xl=4", "<keins>");
+    def("sin=4", "<keins>");
     ev("1+1", "2");
     ev("3*4-2", "10");
     ev("2^10", "1024");

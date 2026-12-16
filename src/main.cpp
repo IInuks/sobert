@@ -1,3 +1,6 @@
+#include "mathengine.h"
+#include <algorithm>
+#include <cmath>
 #include "charmenu.h"
 #include "editor.h"
 #include "startscreen.h"
@@ -115,6 +118,7 @@ static QString commandsHtml() {
         {":12", "zu Zeile 12 springen"},
         {":@3  :@-1", "Ergebnis von Zeile 3 / der Zeile darüber als Zahl einfügen"},
         {":vars", "alle definierten Variablen zeigen"},
+        {":stellen 6", "Nachkommastellen für gerundete Ergebnisse (0–12)"},
         {":zeichen", "Sonderzeichen-Menü"},
         {":roh", "Mathe-Ansicht ↔ Rohtext (wie F2)"},
         {":bruch", "Bruch einsetzen (wie Strg+B)"},
@@ -148,6 +152,12 @@ Alle Funktionen sind auch im Strg+K-Menü unter „Funktionen“ (Suche: „sin�
 <p><code>a=10</code> in einer Zeile definiert <code>a</code> für alle Zeilen darunter.
 Danach ergibt <code>a·2=</code> den Vorschlag <code>20</code>. Auch <code>b=2a+1</code> geht.
 Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> zeigt alle).</p>
+<p>Namen dürfen auch länger sein: <code>xl=1+1</code> definiert <code>xl</code> (= 2), genauso <code>rp1=7</code>.
+Ein definierter Name gilt vor einzelnen Buchstaben: <code>xl</code> ist dann 2, nicht <code>x·l</code>.
+Ist <code>xl</code> nicht definiert, bleibt es <code>x·l</code> wie bisher.
+Mit Doppelpunkt davor sind es immer einzelne Variablen: <code>:xl</code> = <code>x·l</code>.
+Direkt hinter einer Zahl oder Variable heißt <code>:</code> weiterhin „geteilt“ (<code>10:xl</code> = 10 durch xl) –
+für 10·x·l schreibe <code>10*:xl</code>.</p>
 
 <h3>Ergebnis einer anderen Zeile: @</h3>
 <p><code>@3</code> ist das Ergebnis von Zeile 3, <code>@-1</code> das der Zeile darüber,
@@ -156,6 +166,7 @@ Als Befehl: <code>:@3</code> im Normalmodus fügt das Ergebnis von Zeile 3 als Z
 Beispiel: Zeile 1 <code>3·4=12</code>, dann <code>@1+1=</code> → <code>13</code>.
 Direkt nach <code>@1</code> steht grau <code>→ 12 (Tab)</code>: <b>Tab</b> ersetzt <code>@1</code> durch die Zahl.
 Das geht genauso mit Variablen: nach <code>a</code> (mit <code>a=10</code> darüber) macht Tab daraus <code>10</code>, nach <code>2a</code> wird es <code>2·10</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
+Direkt hinter einer geschlossenen Klammer steht grau ihr Ergebnis: <code>1+1(2+2)</code> + Tab wird <code>1+1·4</code>, <code>sin(30)</code> wird <code>0.5</code>. In Hochzahlen und Brüchen bleiben die Klammern stehen.<br>
 Das Ergebnis einer Zeile ist die letzte Seite, die sich ausrechnen lässt. Nicht exakte Werte wie √2
 werden ungerundet weitergegeben.</p>
 
@@ -178,6 +189,7 @@ definiert, wird der Wert vorgeschlagen. <b>Tab</b> übernimmt immer.</p>
 <p>Stimmt eine Zeile nicht (<code>1=2</code>, oder <code>2a=11</code> mit <code>a=5</code>), steht links am Rand ein
 roter Punkt mit „!“. Steht der Cursor in der Zeile, erklärt die Statuszeile, was nicht passt.
 Geprüft werden nur Seiten, die sich ausrechnen lassen. Gerundete Zahlen wie <code>√2=1.4142</code> zählen als richtig.
+Wie viele Nachkommastellen Ergebnisse haben, stellst du in den Einstellungen (Strg+,) ein oder mit <code>:stellen 6</code>.
 In der Zeile, die du gerade tippst, wird erst geprüft, wenn du sie verlässt.</p>
 
 <h3>Brüche</h3>
@@ -310,6 +322,22 @@ public:
         add(lay, "Im Einfügemodus starten   (geöffnete Datei: neue Zeile am Ende)", &Editor::Settings::startInsert, c);
         add(lay, "Alt+↑↓ bietet nur doppelt unterstrichene Ergebnisse an   (aus = alle Ergebnisse)",
             &Editor::Settings::jumpMarked, c);
+        auto *dec = new ChoiceLabel(this);
+        auto showDec = [this, dec] {
+            int n = this->ed->settings().decimals;
+            dec->setText(QString("Nachkommastellen:   ◀  %1  ▶      (√2 = %2)")
+                             .arg(n).arg(math::formatApprox(std::sqrt(2.0), {})));
+        };
+        dec->onStep = [this, showDec](int dir) {
+            Editor::Settings s = this->ed->settings();
+            s.decimals = std::clamp(s.decimals + dir, 0, 12);
+            this->ed->setSettings(s);
+            emit this->ed->settingsChanged();
+            showDec();
+        };
+        showDec();
+        lay->addWidget(dec);
+        boxes.push_back(dec);
         lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
         boxes.front()->setFocus();
     }
@@ -364,6 +392,7 @@ public:
         q.setValue("jumpMarked", s.jumpMarked);
         q.setValue("startInsert", s.startInsert);
         q.setValue("theme", s.theme);
+        q.setValue("decimals", s.decimals);
     }
     static Editor::Settings load() {
         QSettings q;
@@ -381,6 +410,7 @@ public:
         s.jumpMarked = q.value("jumpMarked", s.jumpMarked).toBool();
         s.startInsert = q.value("startInsert", s.startInsert).toBool();
         s.theme = themeByName(q.value("theme", s.theme).toString()).name;
+        s.decimals = std::clamp(q.value("decimals", s.decimals).toInt(), 0, 12);
         return s;
     }
 };

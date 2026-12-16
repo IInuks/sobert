@@ -50,10 +50,13 @@ struct Poly {
 struct Node;
 using NodeP = std::shared_ptr<Node>;
 struct Node {
-    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root, Func, Deg, Polar } kind; // Polar: a∠b
-    QString func;   // Func: sin, cos, …
+    // Polar: a∠b. Word: Buchstabenfolge "xl"/"rp1", wird erst beim Rechnen mit den
+    // definierten Namen aufgelöst (xl definiert -> ein Name, sonst x·l)
+    enum Kind { Num, Var, Pi, Add, Sub, Mul, Div, Neg, Pow, Root, Func, Deg, Polar, Word } kind;
+    QString func;   // Func: sin, cos, …; Word: "split" bei ":xl" (immer einzelne Buchstaben)
     Rational num;   // Num
-    QChar var;      // Var
+    QChar var;      // Var: einzelner Buchstabe (bei längeren Namen der erste)
+    QString name;   // Var: ganzer Name ("a", "xl", "rp1"); Word: die Buchstabenfolge
     NodeP a, b;     // Operanden; Root: a = Index, b = Radikand
 };
 
@@ -63,7 +66,7 @@ struct Value {
     Rational r;
     double d = 0;
 };
-using Defs = std::map<QChar, Value>;
+using Defs = std::map<QString, Value>; // Name ("a", "xl", "rp1") -> Wert
 
 struct Style {
     bool spaced = false;    // "a + b = 7" statt "a+b=7"
@@ -86,18 +89,27 @@ QString formatPolar(std::complex<double> c, const Style &st);   // 101.3163∠48
 // Nur wenn sich nach Einsetzen eine Zahl ergibt.
 std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Style &st);
 
-// Zeile "a = 10" (oder "b = 2a + 1" mit bekanntem a) -> Definition
-std::optional<std::pair<QChar, Value>> definition(const QString &line, const Defs &defs);
+// Zeile "a = 10" (oder "b = 2a + 1" mit bekanntem a, "xl = 1+1") -> Definition
+std::optional<std::pair<QString, Value>> definition(const QString &line, const Defs &defs);
 
 // Winkel in Grad (true) oder Bogenmaß (false) für sin, cos, tan, arcsin, …
 void setDegrees(bool on);
 bool degrees();
 
+// Nachkommastellen für gerundete Ergebnisse (Standard 4: √2 -> 1.4142)
+void setDecimals(int n);
+int decimals();
+
 // bekannte Funktionen: sin cos tan arcsin arccos arctan ln log lg exp abs …
 const QStringList &functionNames();
 
 // Sieht das nach normalem Text aus (Wörter ab 3 Buchstaben, Funktionsnamen ausgenommen)?
-bool looksLikeText(const QString &s);
+// Definierte Namen (auch "abc") zählen nicht als Wort.
+bool looksLikeText(const QString &s, const Defs &defs = {});
+
+// Buchstabenfolge in Namen zerlegen: der längste definierte Name gewinnt, sonst ein
+// Buchstabe ("axl" mit xl definiert -> a, xl); Ziffern bleiben Ziffernblöcke.
+QStringList splitWord(const QString &word, const Defs &defs);
 
 // fehlende schließende Klammern am Ende ergänzen: "√(9+7" -> "√(9+7)"
 QString closeBrackets(const QString &s);

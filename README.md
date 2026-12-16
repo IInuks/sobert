@@ -5,12 +5,13 @@ ausgerechnet, Gleichungen löst du selbst.
 
 - `1+1=` → das Ergebnis erscheint grau, **Tab** übernimmt es
 - `1+1=2 =` → grau `2=2` gleich in derselben Zeile (zusammengefasst), **Tab** übernimmt
+- direkt hinter `)` steht grau das Ergebnis der Klammer: `1+1(2+2)` + **Tab** → `1+1*4`
 - falsche Gleichungen (`1=2`) bekommen links am Rand einen roten Punkt
 - `a+b=7 | -b` **Enter** → nächste Zeile schlägt `a=7-b` vor (Umformen)
 - echte Brüche (**Strg+B**, oder `3/` + Tab), Wurzeln `√ ∛ √[n]()`, Hochzahlen mit `^`
   (**Leertaste** springt aus Bruch und Hochzahl heraus)
 - Funktionen `sin cos tan ln log …` (Grad oder Bogenmaß), komplexe Zahlen `3+4i`, Polarform `5∠53.13`
-- Variablen (`a=10` gilt für alle Zeilen darunter), `@3` = Ergebnis von Zeile 3
+- Variablen (`a=10` gilt für alle Zeilen darunter, auch längere Namen wie `xl=1+1`, `rp1=7`; `:xl` = x·l), `@3` = Ergebnis von Zeile 3
 - `12..` hinter einem Ergebnis unterstreicht es doppelt, **Alt+↑↓** schlägt diese Ergebnisse in der aktuellen Zeile vor (Tab fügt ein)
 - Vim-Tasten (Normal-/Einfüge-/Auswahlmodus, `:w`, `:q`, `dd`, `ciw` …)
 - Startseite mit zuletzt bearbeiteten Dateien, Farbthemen (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia)

@@ -1,6 +1,7 @@
 #include "editor.h"
 
 #include <QClipboard>
+#include <algorithm>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -928,6 +929,17 @@ void Editor::runCommand(const QString &raw) {
     else if (cmd == "h" || cmd == "help" || cmd == "hilfe") { if (onHelp) onHelp(); }
     else if (cmd == "raw" || cmd == "roh") toggleRaw();
     else if (cmd == "einstellungen" || cmd == "set" || cmd == "settings") { if (onSettings) onSettings(); }
+    else if (cmd == "stellen" || cmd.startsWith("stellen ")) {
+        Settings s = cfg;
+        bool ok = false;
+        int n = cmd.mid(7).trimmed().toInt(&ok);
+        if (ok) {
+            s.decimals = std::clamp(n, 0, 12);
+            setSettings(s);
+            emit settingsChanged();
+        }
+        message(QString("Nachkommastellen: %1   (:stellen 6 stellt um, 0–12)").arg(cfg.decimals));
+    }
     else if (cmd == "start" || cmd == "startseite") { if (onStart) onStart(); }
     else if (cmd == "bruch") insertFraction();
     else if (cmd == "thema" || cmd == "theme") {
@@ -1066,7 +1078,7 @@ std::optional<QString> Editor::lineValue(int r, int depth) const {
     st.fracParens = true;
     for (int k = parts.size() - 1; k >= 0; --k) {
         QString part = parts[k].trimmed();
-        if (part.isEmpty() || math::looksLikeText(part)) continue;
+        if (part.isEmpty() || math::looksLikeText(part, defs)) continue;
         part = math::closeBrackets(expandRefs(part, r, depth + 1));
         math::NodeP n = math::parse(part);
         if (!n) continue;
@@ -1165,7 +1177,7 @@ QString Editor::suggestionProblem() const {
     const QString &line = lines[row];
     QString expr = suggestionExpr(line);
     if (expr.isNull() || !liveSuggestion().isEmpty()) return {};
-    if (math::looksLikeText(expr)) return {};
+    if (math::looksLikeText(expr, defsBefore(row))) return {};
     QString err;
     QString refErr;
     expr = expandRefs(expr, row, 0, &refErr);
@@ -1251,7 +1263,7 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
                                                   : "Tab übernimmt die Gleichung";
         } else {
             // kein Rechenausdruck (Text, Wörter): normale neue Zeile
-            if (math::looksLikeText(body)) return false;
+            if (math::looksLikeText(body, defsBefore(r))) return false;
             body = math::closeBrackets(expandRefs(body, r));
             if (!math::parse(body)) return false;
             QString res;
@@ -1298,7 +1310,7 @@ QString Editor::inlineEnterSuggestion() const {
     if (line.contains('|')) return {};
     QString t = line;
     while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
-    if (!t.endsWith('=') || math::looksLikeText(t)) return {};
+    if (!t.endsWith('=') || math::looksLikeText(t, defsBefore(row))) return {};
     QString sug, msg;
     int prefix = 0;
     if (!enterPlan(row, &sug, &prefix, &msg, nullptr)) return {};
@@ -1358,7 +1370,7 @@ bool Editor::isResultRow(int r) const {
     if (layout::hasResultMark(lines[r])) return true;
     if (cfg.jumpMarked) return false;
     QString rhs = resultText(r);
-    if (rhs.isEmpty() || math::looksLikeText(rhs)) return false;
+    if (rhs.isEmpty() || math::looksLikeText(rhs, defsBefore(r))) return false;
     math::NodeP n = math::parse(math::closeBrackets(expandRefs(rhs, r)));
     if (!n) return false;
     math::Defs d = defsBefore(r);
@@ -1433,6 +1445,7 @@ void Editor::setSettings(const Settings &s) {
     cfg = s;
     thm = &themeByName(s.theme);
     math::setDegrees(s.degrees);
+    math::setDecimals(s.decimals);
     layoutCache.clear();
     clampCursor();
     update();
@@ -1637,27 +1650,94 @@ std::optional<std::pair<int, QString>> Editor::tokenValue() const {
         if (!v) return std::nullopt;
         return wrap(at, number(*v, target));
     }
-    // Variable: einzelner Buchstabe, nicht Teil eines Wortes
-    QChar c = s[col - 1];
-    if (!c.isLetter() || (col >= 2 && s[col - 2].isLetter())) return std::nullopt;
+    if (s[col - 1] == ')') return bracketValue();
+    // Variable (auch "xl", "rp1"): der letzte Name der Buchstabenfolge vor dem Cursor
+    int w = col;
+    while (w > 0 && s[w - 1].isLetterOrNumber() && s[w - 1] != QChar(0x03C0)) --w;
+    while (w < col && s[w].isDigit()) ++w;   // "2xl": die 2 gehört nicht zum Namen
+    if (w >= col || !s[col - 1].isLetterOrNumber()) return std::nullopt;
+    QString word = s.mid(w, col - w);
+    bool split = w > 0 && s[w - 1] == ':';   // ":xl" = x·l
     math::Defs d = defsBefore(row);
-    auto it = d.find(c);
+    QStringList parts = math::splitWord(word, split ? math::Defs{} : d);
+    // nur wenn das ganze Wort aus definierten Namen besteht ("sina" ist ein Wort, kein s·i·n·a)
+    for (const QString &t : parts)
+        if (!t[0].isDigit() && !d.count(t)) return std::nullopt;
+    QString last = parts.last();
+    auto it = d.find(last);
     if (it == d.end()) return std::nullopt;
+    int start = col - last.size();
+    if (split && start == w) --start;       // ":x" + Tab -> Wert ohne den Doppelpunkt
     // nicht in der eigenen Definition "a=…" links vom =
-    if (!s.left(col - 1).contains('=') && s.mid(col).trimmed().startsWith('=')) return std::nullopt;
+    if (!s.left(start).contains('=') && s.mid(col).trimmed().startsWith('=')) return std::nullopt;
     math::Style st;
     st.fracParens = true;
     QString v = it->second.exact ? math::formatNumber(it->second.r, st) : math::formatApprox(it->second.d, st);
-    auto res = wrap(col - 1, v);
+    auto res = wrap(start, v);
     // "2a" heißt 2·a: ohne Malzeichen würde aus 2a mit a=2 "22"
-    if (col >= 2) {
-        QChar b = s[col - 2];
-        if (b.isDigit() || b == ')' || b == '.' || b == ',' || b == QChar(0x00B2) || b == QChar(0x00B3)) {
+    if (start >= 1) {
+        QChar b = s[start - 1];
+        if (b.isLetterOrNumber() || b == ')' || b == '.' || b == ',' || b == QChar(0x00B2) || b == QChar(0x00B3)) {
             if (!res.second.startsWith('(') && res.second.startsWith('-')) res.second = "(" + res.second + ")";
             res.second = "*" + res.second;
         }
     }
     return res;
+}
+
+// Direkt vor dem Cursor endet eine Klammer: 1+1(2+2) -> Ergebnis der Klammer (Anfang, Ersatz).
+// Normale Klammern werden samt Klammern ersetzt (1+1*4), Funktionen/Wurzeln als Ganzes
+// (sin(30) -> 0.5), Klammern von Hochzahlen und Brüchen behalten ihre Klammern (^(3), (4)/(5)).
+std::optional<std::pair<int, QString>> Editor::bracketValue() const {
+    const QString &s = lines[row];
+    int close = col - 1;
+    int depth = 0, open = -1;
+    for (int k = close; k >= 0; --k) {
+        if (s[k] == ')') ++depth;
+        else if (s[k] == '(' && --depth == 0) { open = k; break; }
+    }
+    if (open < 0) return std::nullopt;
+    QString inner = s.mid(open + 1, close - open - 1);
+    if (inner.trimmed().isEmpty() || inner.contains('=') || inner.contains('|')) return std::nullopt;
+
+    // was steht vor der Klammer?
+    int start = open;
+    bool keepParens = false;
+    QString expr = inner;
+    if (open > 0 && s[open - 1] == '^') keepParens = true;                       // Hochzahl
+    else if (col < s.size() && s.mid(col, 2) == "/(") keepParens = true;         // Zähler
+    else if (open >= 2 && s.mid(open - 2, 2) == ")/") keepParens = true;          // Nenner
+    else if (open > 0 && s[open - 1] == QChar(0x221A)) start = open - 1;         // √(…)
+    else if (open > 0 && s[open - 1] == ']') {                                   // √[n](…)
+        int lb = s.lastIndexOf('[', open - 1);
+        if (lb > 0 && s[lb - 1] == QChar(0x221A)) start = lb - 1;
+        else return std::nullopt;
+    } else {
+        int w = open;
+        while (w > 0 && s[w - 1].isLetter()) --w;
+        if (w < open && math::functionNames().contains(s.mid(w, open - w))) start = w; // sin(…)
+    }
+    if (start < open) expr = s.mid(start, col - start);
+
+    math::Defs d = defsBefore(row);
+    math::Style st = math::detectStyle(expr);
+    st.fracParens = !keepParens;   // in Hochzahl/Bruch keine verschachtelten Brüche
+    auto v = math::evaluate(expr, d, st);
+    if (!v || v->contains(QChar(0x2220))) return std::nullopt; // keine Polarform anbieten
+    QString val = *v;
+    if (keepParens) return std::make_pair(open + 1, val + ")");
+
+    // Ergebnis aus mehreren Teilen (3+4i, (1)/(2)) bleibt geklammert
+    bool compound = val.indexOf('+', 1) > 0 || val.indexOf('-', 1) > 0 || val.contains('/');
+    int k = start - 1;
+    while (k >= 0 && s[k] == ' ') --k;
+    QChar b = k >= 0 ? s[k] : QChar();
+    bool afterOp = k >= 0 && b != '(' && b != '=' && b != '|';
+    if ((compound && afterOp) || (val.startsWith('-') && afterOp)) val = "(" + val + ")";
+    // 1(2+2) heißt 1·4: ohne Malzeichen würde daraus 14
+    if (k == start - 1 && k >= 0 && (b.isLetterOrNumber() || b == ')' || b == '.' || b == ',' || b == QChar(0x00B2) || b == QChar(0x00B3)))
+        val = "*" + val;
+    return std::make_pair(start, val);
 }
 
 void Editor::paintEvent(QPaintEvent *) {

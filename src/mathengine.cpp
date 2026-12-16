@@ -174,6 +174,13 @@ static NodeP mk(Node::Kind k, NodeP a = nullptr, NodeP b = nullptr) {
     return n;
 }
 
+static NodeP mkVar(const QString &name) {
+    auto n = mk(Node::Var);
+    n->name = name;
+    n->var = name[0];
+    return n;
+}
+
 static NodeP mkNum(Rational r) {
     auto n = mk(Node::Num);
     n->num = r;
@@ -267,6 +274,32 @@ struct Parser {
         return b;
     }
 
+    // Buchstaben und Ziffern am Stück ("xl", "rp1"). Endet vor einem Funktionsnamen
+    // (xsin30 = x·sin30) und vor Ziffern mit Komma (a2.5 = a·2.5).
+    QString readWord(bool stopAtFunc) {
+        int st = i;
+        while (i < s.size()) {
+            QChar d = s[i];
+            if (d.isLetter() && d != PI) {
+                if (stopAtFunc && i > st) {
+                    bool fn = false;
+                    for (const QString &f : functionNames())
+                        if (s.mid(i, f.size()).compare(f, Qt::CaseInsensitive) == 0) fn = true;
+                    if (fn) break;
+                }
+                ++i;
+            } else if (d.isDigit()) {
+                int e = i;
+                while (e < s.size() && s[e].isDigit()) ++e;
+                if (e + 1 < s.size() && (s[e] == '.' || s[e] == ',') && s[e + 1].isDigit()) break;
+                i = e;
+            } else {
+                break;
+            }
+        }
+        return s.mid(st, i - st);
+    }
+
     NodeP group(QChar close) {
         ++i;
         NodeP e = expr();
@@ -313,6 +346,14 @@ struct Parser {
             return mkNum(Rational(num, den));
         }
         if (c == PI) { ++i; return mk(Node::Pi); }
+        if (c == ':' && i + 1 < s.size() && s[i + 1].isLetter() && s[i + 1] != PI) {
+            // ":xl" = x·l, auch wenn xl ein Name ist
+            ++i;
+            auto n = mk(Node::Word);
+            n->name = readWord(false);
+            n->func = "split";
+            return n;
+        }
         if (c.isLetter()) {
             // Funktion? (längster Name zuerst)
             for (const QString &f : functionNames()) {
@@ -327,9 +368,10 @@ struct Parser {
                 if (n->func == "sqrt") { n->kind = Node::Root; n->a = mkNum(Rational(2)); n->b = arg; }
                 return n;
             }
-            ++i;
-            auto n = mk(Node::Var);
-            n->var = c;
+            QString w = readWord(true);
+            if (w.size() == 1) return mkVar(w);
+            auto n = mk(Node::Word);
+            n->name = w;
             return n;
         }
         err = QString("Unerwartetes Zeichen '%1' (U+%2)").arg(c).arg(int(c.unicode()), 4, 16, QChar('0'));
@@ -359,12 +401,80 @@ NodeP parse(const QString &text, QString *error) {
 
 // ---------- Auswerten ----------
 
+QStringList splitWord(const QString &w, const Defs &defs) {
+    QStringList out;
+    int p = 0;
+    while (p < w.size()) {
+        if (w[p].isDigit()) {
+            int e = p;
+            while (e < w.size() && w[e].isDigit()) ++e;
+            out << w.mid(p, e - p);
+            p = e;
+            continue;
+        }
+        int best = 1;
+        for (auto &[k, v] : defs)
+            if (k.size() > best && w.mid(p, k.size()) == k) best = k.size();
+        out << w.mid(p, best);
+        p += best;
+    }
+    return out;
+}
+
+static NodeP numberNode(const QString &digits) {
+    long long v = 0;
+    for (QChar c : digits) {
+        if (v > 99999999999999999LL / 10) return nullptr; // Zahl zu lang
+        v = v * 10 + c.digitValue();
+    }
+    return mkNum(Rational(v));
+}
+
+// Word ("xl") in Namen/Buchstaben auflösen; eine Hochzahl/° hinter dem Wort gehört nur
+// zum letzten Teil: xl² = x·l² (wenn xl kein Name ist).
+static bool needsResolve(const NodeP &n) {
+    return n && (n->kind == Node::Word ||
+                 ((n->kind == Node::Pow || n->kind == Node::Deg) && n->a && n->a->kind == Node::Word));
+}
+
+static NodeP resolve(const NodeP &n, const Defs &defs) {
+    const bool wrap = n->kind != Node::Word;
+    const NodeP &w = wrap ? n->a : n;
+    QStringList parts;
+    if (w->func == "split") {
+        for (const QString &t : splitWord(w->name, {})) parts << t;
+    } else {
+        parts = splitWord(w->name, defs);
+    }
+    std::vector<NodeP> f;
+    for (const QString &t : parts) {
+        f.push_back(t[0].isDigit() ? numberNode(t) : mkVar(t));
+        if (!f.back()) return nullptr;
+    }
+    if (wrap) {
+        auto last = std::make_shared<Node>(*n);
+        last->a = f.back();
+        f.back() = last;
+    }
+    NodeP r = f[0];
+    for (size_t k = 1; k < f.size(); ++k) r = mk(Node::Mul, r, f[k]);
+    return r;
+}
+
 static std::optional<Poly> polyRec(const NodeP &n, const Defs &defs) {
+    if (needsResolve(n)) {
+        NodeP r = resolve(n, defs);
+        if (!r) return std::nullopt;
+        return polyRec(r, defs);
+    }
     switch (n->kind) {
     case Node::Num: return Poly::constant(n->num);
     case Node::Var: {
-        auto it = defs.find(n->var);
-        if (it == defs.end()) return Poly::variable(n->var);
+        auto it = defs.find(n->name);
+        if (it == defs.end()) {
+            if (n->name.size() != 1) return std::nullopt;
+            return Poly::variable(n->var);
+        }
         if (!it->second.exact) return std::nullopt;
         return Poly::constant(it->second.r);
     }
@@ -416,11 +526,16 @@ std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
         if (std::isfinite(v)) return v;
         return std::nullopt;
     };
+    if (needsResolve(n)) {
+        NodeP r = resolve(n, defs);
+        if (!r) return std::nullopt;
+        return toDouble(r, defs);
+    }
     switch (n->kind) {
     case Node::Num: return n->num.toDouble();
     case Node::Pi: return M_PI;
     case Node::Var: {
-        auto it = defs.find(n->var);
+        auto it = defs.find(n->name);
         if (it == defs.end()) return std::nullopt;
         return it->second.exact ? it->second.r.toDouble() : it->second.d;
     }
@@ -502,13 +617,18 @@ static std::optional<Cx> toComplex(const NodeP &n, const Defs &defs) {
         return std::nullopt;
     };
     const double toRad = degrees() ? M_PI / 180.0 : 1.0;
+    if (needsResolve(n)) {
+        NodeP r = resolve(n, defs);
+        if (!r) return std::nullopt;
+        return toComplex(r, defs);
+    }
     switch (n->kind) {
     case Node::Num: return Cx(n->num.toDouble(), 0);
     case Node::Pi: return Cx(M_PI, 0);
     case Node::Var: {
-        auto it = defs.find(n->var);
+        auto it = defs.find(n->name);
         if (it != defs.end()) return Cx(it->second.exact ? it->second.r.toDouble() : it->second.d, 0);
-        if (n->var == 'i') return Cx(0, 1);
+        if (n->name == "i") return Cx(0, 1);
         return std::nullopt;
     }
     case Node::Neg: {
@@ -528,11 +648,9 @@ static std::optional<Cx> toComplex(const NodeP &n, const Defs &defs) {
         if (std::fabs(a->imag()) > 1e-12) return std::nullopt; // Funktionen nur für reelle Zahlen
         // reelles Argument (auch wenn es i enthält, z.B. sin(i·i)): als Zahl einsetzen
         Defs x;
-        x['#'] = Value{false, Rational(0), a->real()};
+        x["#"] = Value{false, Rational(0), a->real()};
         auto f = std::make_shared<Node>(*n);
-        f->a = std::make_shared<Node>();
-        f->a->kind = Node::Var;
-        f->a->var = '#';
+        f->a = mkVar("#");
         auto d = toDouble(f, x);
         if (!d) return std::nullopt;
         return Cx(*d, 0);
@@ -577,7 +695,8 @@ static std::optional<Cx> toComplex(const NodeP &n, const Defs &defs) {
 
 static bool hasNode(const NodeP &n, Node::Kind k, QChar var = QChar()) {
     if (!n) return false;
-    if (n->kind == k && (var.isNull() || n->var == var)) return true;
+    if (n->kind == k && (var.isNull() || (n->var == var && n->name.size() == 1))) return true;
+    if (k == Node::Var && n->kind == Node::Word && !var.isNull() && n->name.contains(var)) return true;
     return hasNode(n->a, k, var) || hasNode(n->b, k, var);
 }
 
@@ -625,7 +744,7 @@ QString formatNumber(Rational r, const Style &st) {
 }
 
 QString formatApprox(double v, const Style &st) {
-    QString res = QString::number(v, 'f', 4);
+    QString res = QString::number(v, 'f', decimals());
     if (res.contains('.')) {
         while (res.endsWith('0')) res.chop(1);
         if (res.endsWith('.')) res.chop(1);
@@ -700,6 +819,9 @@ static bool isPlainNumber(const QString &s) {
 
 static bool degMode = true;
 void setDegrees(bool on) { degMode = on; }
+static int decDigits = 4;
+void setDecimals(int n) { decDigits = std::clamp(n, 0, 12); }
+int decimals() { return decDigits; }
 bool degrees() { return degMode; }
 
 const QStringList &functionNames() {
@@ -708,9 +830,26 @@ const QStringList &functionNames() {
     return names;
 }
 
-bool looksLikeText(const QString &s) {
+bool looksLikeText(const QString &s, const Defs &defs) {
     QString t = s;
     for (const QString &f : functionNames()) t.replace(f, "(", Qt::CaseInsensitive);
+    // Buchstabenfolgen, die ganz aus definierten Namen bestehen ("abc", "xll"), sind kein Text
+    if (!defs.empty()) {
+        QString u;
+        int k = 0;
+        while (k < t.size()) {
+            if (!t[k].isLetter() || t[k] == PI) { u += t[k++]; continue; }
+            int e = k;
+            while (e < t.size() && (t[e].isLetterOrNumber()) && t[e] != PI) ++e;
+            QString w = t.mid(k, e - k);
+            bool allDef = true;
+            for (const QString &p : splitWord(w, defs))
+                if (!p[0].isDigit() && !defs.count(p)) allDef = false;
+            u += allDef ? QString("(") : w;
+            k = e;
+        }
+        t = u;
+    }
     int run = 0;
     for (QChar c : t) {
         run = (c.isLetter() && c != PI) ? run + 1 : 0;
@@ -747,7 +886,7 @@ std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const S
     }
     // komplexe Zahl: i ist die imaginäre Einheit (solange nicht als Variable definiert)
     bool polar = hasNode(n, Node::Polar);
-    bool imag = !defs.count('i') && hasNode(n, Node::Var, 'i');
+    bool imag = !defs.count("i") && hasNode(n, Node::Var, 'i');
     if (polar || imag) {
         bool onlyI = true; // außer i keine unbekannten Variablen
         if (p)
@@ -771,8 +910,9 @@ std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const S
 }
 
 QString formatComplex(std::complex<double> c, const Style &st) {
-    double re = std::fabs(c.real()) < 5e-5 ? 0 : c.real();
-    double im = std::fabs(c.imag()) < 5e-5 ? 0 : c.imag();
+    const double eps = 0.5 * std::pow(10.0, -decimals());
+    double re = std::fabs(c.real()) < eps ? 0 : c.real();
+    double im = std::fabs(c.imag()) < eps ? 0 : c.imag();
     if (im == 0) return formatApprox(re, st);
     QString sp = st.spaced ? " " : "";
     QString imAbs = formatApprox(std::fabs(im), st);
@@ -786,33 +926,45 @@ QString formatPolar(std::complex<double> c, const Style &st) {
     return formatApprox(std::abs(c), st) + QString(QChar(0x2220)) + formatApprox(ang, st);
 }
 
-std::optional<std::pair<QChar, Value>> definition(const QString &lineIn, const Defs &defs) {
+// Gültiger Name: ein Buchstabe oder eine Folge wie "xl", "rp1", die der Parser am Stück liest
+static bool validName(const QString &name) {
+    if (name.isEmpty() || !name[0].isLetter() || name[0] == PI) return false;
+    if (name.size() == 1) return true;
+    NodeP n = parse(name);
+    return n && n->kind == Node::Word && n->name == name;
+}
+
+std::optional<std::pair<QString, Value>> definition(const QString &lineIn, const Defs &defs) {
     QString line = lineIn;
     int bar = line.indexOf('|');
     if (bar >= 0) line = line.left(bar);
     QStringList parts = line.split('=');
     if (parts.size() < 2) return std::nullopt;
     QString name = parts[0].trimmed();
-    if (name.size() != 1 || !name[0].isLetter() || name[0] == PI) return std::nullopt;
-    QString rhs;
-    for (int k = parts.size() - 1; k >= 1 && rhs.isEmpty(); --k) rhs = parts[k].trimmed();
-    if (rhs.isEmpty()) return std::nullopt;
-    NodeP n = parse(rhs);
-    if (!n) return std::nullopt;
-    Value v;
-    auto p = toPoly(n, defs);
-    if (p && p->isConstant()) {
-        v.exact = true;
-        v.r = p->constantValue();
-        v.d = v.r.toDouble();
-        return std::make_pair(name[0], v);
+    if (!validName(name)) return std::nullopt;
+    // die erste Seite, die sich ausrechnen lässt, ist die genaueste: "w=2π50=314.1593"
+    // speichert 100π und nicht die gerundete 314.1593
+    for (int k = 1; k < parts.size(); ++k) {
+        QString side = parts[k].trimmed();
+        if (side.isEmpty()) continue;
+        NodeP n = parse(side);
+        if (!n) continue;
+        Value v;
+        auto p = toPoly(n, defs);
+        if (p && p->isConstant()) {
+            v.exact = true;
+            v.r = p->constantValue();
+            v.d = v.r.toDouble();
+            return std::make_pair(name, v);
+        }
+        if (p) continue; // Variablen ohne Wert
+        auto d = toDouble(n, defs);
+        if (!d) continue;
+        v.exact = false;
+        v.d = *d;
+        return std::make_pair(name, v);
     }
-    if (p) return std::nullopt;
-    auto d = toDouble(n, defs);
-    if (!d) return std::nullopt;
-    v.exact = false;
-    v.d = *d;
-    return std::make_pair(name[0], v);
+    return std::nullopt;
 }
 
 std::optional<QString> simplify(const QString &text) {
@@ -946,7 +1098,7 @@ struct NumSide {
 static std::optional<NumSide> numSide(const QString &side, const Defs &defs) {
     NumSide s;
     s.text = side.trimmed();
-    if (s.text.isEmpty() || looksLikeText(s.text)) return std::nullopt;
+    if (s.text.isEmpty() || looksLikeText(s.text, defs)) return std::nullopt;
     NodeP n = parse(closeBrackets(s.text));
     if (!n) return std::nullopt;
     auto p = toPoly(n, defs);
@@ -958,7 +1110,7 @@ static std::optional<NumSide> numSide(const QString &side, const Defs &defs) {
         if (p) // Variablen ohne Wert (außer i als imaginäre Einheit)
             for (auto &t : p->terms)
                 for (auto &[v, e] : t.mono)
-                    if (v != 'i' || defs.count('i')) return std::nullopt;
+                    if (v != 'i' || defs.count("i")) return std::nullopt;
         auto c = toComplex(n, defs);
         if (!c) {
             auto d = toDouble(n, defs);
