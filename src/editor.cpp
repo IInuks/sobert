@@ -717,6 +717,13 @@ void Editor::keyInsert(QKeyEvent *e) {
             }
             insertText(g);
             pendingRow = -1;
+        } else if (!enterGhost().isEmpty()) {
+            // "1+1=2 =" Tab: wie Enter, und den Vorschlag gleich übernehmen
+            if (handleMathEnter() && pendingRow == row) {
+                insertText(pendingLine.mid(lines[row].size()));
+                pendingRow = -1;
+                msg.clear();
+            }
         } else if (auto tv = tokenValue()) {
             // @2 / Variable vor dem Cursor durch den Wert ersetzen
             modify();
@@ -1029,6 +1036,29 @@ math::Defs Editor::defsBefore(int r, int depth) const {
     return d;
 }
 
+// Falsche Gleichungen ("1=2") für die Zeilen 0..upTo-1: Beschreibung oder leer
+std::vector<QString> Editor::lineErrors(int upTo) const {
+    upTo = std::min(upTo, int(lines.size()));
+    std::vector<QString> out(upTo);
+    math::Defs d;
+    for (int i = 0; i < upTo; ++i) {
+        const QString l = layout::stripResultMark(lines[i]);
+        QString line = l.contains('@') ? expandRefs(l, i, 1) : l;
+        int bar = line.indexOf('|');
+        QString eq = bar >= 0 ? line.left(bar) : line;
+        // in der Zeile, in der gerade getippt wird, erst prüfen, wenn sie fertig ist
+        bool typing = i == row && mode_ == Insert && col >= lines[i].size();
+        if (eq.contains('=') && !typing) {
+            QStringList sides = eq.split('=');
+            // "a=5": Definition, die linke Seite ist kein Wert zum Vergleichen
+            if (sides.size() >= 2 && math::definition(eq, d)) sides.removeFirst();
+            if (auto err = math::equationError(sides, d)) out[i] = *err;
+        }
+        if (auto def = math::definition(line, d)) d[def->first] = def->second;
+    }
+    return out;
+}
+
 // Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt
 std::optional<QString> Editor::lineValue(int r, int depth) const {
     if (r < 0 || r >= lines.size() || depth > 6) return std::nullopt;
@@ -1186,23 +1216,25 @@ QString Editor::findEquation(int r, const QString &beforePipe) const {
     return {};
 }
 
-bool Editor::handleMathEnter() {
-    const QString line = lines[row];
+// Was "Enter" in der Zeile r vorschlagen würde (ohne etwas zu ändern).
+// false = normale neue Zeile; errMsg gesetzt = Fehler (Umformung klappt nicht).
+bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QString *errMsg) const {
+    const QString line = lines[r];
     int bar = line.indexOf('|');
-    QString suggestion;
+    QString suggestion, msg;
     int prefixLen = 0; // so viel vom Vorschlag wird sofort eingefügt ("= ")
     if (bar >= 0) {
         // Umformung
-        QString eq = findEquation(row, line.left(bar));
-        if (eq.isEmpty()) { message("Keine Gleichung für die Umformung gefunden", true); return false; }
+        QString eq = findEquation(r, line.left(bar));
+        if (eq.isEmpty()) { if (errMsg) *errMsg = "Keine Gleichung für die Umformung gefunden"; return false; }
         QString op = line.mid(bar + 1).trimmed();
         QString err;
         auto res = math::transform(eq, op, &err);
-        if (!res) { message(err, true); return false; }
+        if (!res) { if (errMsg) *errMsg = err; return false; }
         suggestion = *res;
         bool evenRoot = op.startsWith(QChar(0x221C)) ||
                         (op.startsWith(QChar(0x221A)) && (!op.contains('[') || op.mid(op.indexOf('[') + 1).toInt() % 2 == 0));
-        message(evenRoot ? "Tab übernimmt · Achtung: gerade Wurzel – denk an ± (auch die negative Lösung)"
+        msg = (evenRoot ? "Tab übernimmt · Achtung: gerade Wurzel – denk an ± (auch die negative Lösung)"
                          : "Tab übernimmt die Umformung");
     } else {
         // "= Enter": zusammenfassen. Gleichung -> nächste Zeile schlägt "11=11" vor,
@@ -1216,15 +1248,15 @@ bool Editor::handleMathEnter() {
         if (body.isEmpty()) return false;
         auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
         if (body.contains('=')) {
-            body = expandRefs(body, row);
+            body = expandRefs(body, r);
             auto simp = cfg.simplify ? math::simplify(body) : std::nullopt;
             suggestion = simp ? *simp : body;
-            message(simp && bare(*simp) != bare(body) ? "Tab übernimmt die zusammengefasste Gleichung"
-                                                      : "Tab übernimmt die Gleichung");
+            msg = simp && bare(*simp) != bare(body) ? "Tab übernimmt die zusammengefasste Gleichung"
+                                                  : "Tab übernimmt die Gleichung";
         } else {
             // kein Rechenausdruck (Text, Wörter): normale neue Zeile
             if (math::looksLikeText(body)) return false;
-            body = math::closeBrackets(expandRefs(body, row));
+            body = math::closeBrackets(expandRefs(body, r));
             if (!math::parse(body)) return false;
             QString res;
             if (cfg.simplify) {
@@ -1232,21 +1264,50 @@ bool Editor::handleMathEnter() {
                 if (simp && bare(*simp) != bare(body)) res = *simp;
                 if (res.isEmpty() && cfg.suggestions) {
                     // nichts zusammenzufassen, aber Variablen bekannt: Wert einsetzen
-                    if (auto v = math::evaluate(body, defsBefore(row), math::detectStyle(body))) res = *v;
+                    if (auto v = math::evaluate(body, defsBefore(r), math::detectStyle(body))) res = *v;
                 }
             }
             suggestion = "= " + res;
             prefixLen = 2;
-            if (!res.isEmpty()) message("Tab übernimmt das Ergebnis");
+            if (!res.isEmpty()) msg = "Tab übernimmt das Ergebnis";
         }
     }
+    *out = leadingWs(line) + suggestion;
+    *outPrefix = leadingWs(line).size() + prefixLen;
+    if (outMsg) *outMsg = msg;
+    return true;
+}
+
+bool Editor::handleMathEnter() {
+    QString suggestion, msg, err;
+    int prefixLen = 0;
+    if (!enterPlan(row, &suggestion, &prefixLen, &msg, &err)) {
+        if (!err.isEmpty()) message(err, true);
+        return false;
+    }
+    if (!msg.isEmpty()) message(msg);
     modify();
     col = lines[row].size();
-    QString ind = leadingWs(line);
-    insertText("\n" + ind + suggestion.left(prefixLen));
+    insertText("\n" + suggestion.left(prefixLen));
     pendingRow = row;
-    pendingLine = ind + suggestion;
+    pendingLine = suggestion;
     return true;
+}
+
+// Zeile endet auf "=" und es gibt kein Ergebnis zum Anhängen: gleich zeigen, was
+// Enter vorschlagen würde ("1+1=2 =" -> ↵ 2=2). Tab = Enter + übernehmen.
+QString Editor::enterGhost() const {
+    if (mode_ != Insert || dismissed || pickRow >= 0 || !cfg.suggestions) return {};
+    const QString &line = lines[row];
+    if (col != line.size() || line.contains('|')) return {};
+    QString t = line;
+    while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
+    if (!t.endsWith('=')) return {};
+    if (!ghost().isEmpty() || math::looksLikeText(t)) return {};
+    QString sug;
+    int prefix = 0;
+    if (!enterPlan(row, &sug, &prefix, nullptr, nullptr) || sug.size() <= prefix) return {};
+    return sug.trimmed();
 }
 
 // ^ öffnet eine Hochzahl: 2^ -> 2^(|), Leertaste/Tab geht wieder heraus
@@ -1457,7 +1518,7 @@ double Editor::lineHeight(int r) const {
 double Editor::gutterWidth() const {
     QFontMetricsF fm(fnt);
     int digits = std::max(3, int(QString::number(lines.size()).size()));
-    return fm.horizontalAdvance('0') * digits * 0.8 + 18;
+    return fm.horizontalAdvance('0') * digits * 0.8 + 18 + fm.height() * 0.3; // + Platz für den Fehlerpunkt
 }
 
 double Editor::textHeight() const {
@@ -1514,6 +1575,15 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
             return;
         }
         p.drawText(QPointF(x + 1, base), g);
+    } else if (QString eg = enterGhost(); !eg.isEmpty()) {
+        p.setFont(fnt);
+        QFontMetricsF fm(fnt);
+        QString arrow = "  ↵ ";
+        p.drawText(QPointF(x + 1, base), arrow + eg);
+        QFont f = fnt;
+        f.setPointSizeF(fnt.pointSizeF() * 0.75);
+        p.setFont(f);
+        p.drawText(QPointF(x + 1 + fm.horizontalAdvance(arrow + eg) + 10, base), "(Tab)");
     } else if (auto tv = tokenValue()) {
         QFont f = fnt;
         f.setPointSizeF(fnt.pointSizeF() * 0.8);
@@ -1586,7 +1656,16 @@ std::optional<std::pair<int, QString>> Editor::tokenValue() const {
     math::Style st;
     st.fracParens = true;
     QString v = it->second.exact ? math::formatNumber(it->second.r, st) : math::formatApprox(it->second.d, st);
-    return wrap(col - 1, v);
+    auto res = wrap(col - 1, v);
+    // "2a" heißt 2·a: ohne Malzeichen würde aus 2a mit a=2 "22"
+    if (col >= 2) {
+        QChar b = s[col - 2];
+        if (b.isDigit() || b == ')' || b == '.' || b == ',' || b == QChar(0x00B2) || b == QChar(0x00B3)) {
+            if (!res.second.startsWith('(') && res.second.startsWith('-')) res.second = "(" + res.second + ")";
+            res.second = "*" + res.second;
+        }
+    }
+    return res;
 }
 
 void Editor::paintEvent(QPaintEvent *) {
@@ -1621,6 +1700,8 @@ void Editor::paintEvent(QPaintEvent *) {
     if (selB < selA) std::swap(selA, selB);
     bool vis = mode_ == Visual || mode_ == VisualLine;
 
+    // bis zur letzten sichtbaren Zeile (großzügig) prüfen
+    std::vector<QString> errs = lineErrors(topLine + int(th / std::max(1.0, fm.height())) + 2);
     double y = 0;
     for (int r = topLine; r < lines.size() && y < th; ++r) {
         double h = lineHeight(r);
@@ -1642,7 +1723,22 @@ void Editor::paintEvent(QPaintEvent *) {
         QFont gf = fnt;
         gf.setPointSizeF(fnt.pointSizeF() * 0.8);
         p.setFont(gf);
-        p.setPen(r == row ? GUTTER_CUR : GUTTER);
+        bool bad = r < int(errs.size()) && !errs[r].isEmpty();
+        p.setPen(bad ? ERR : r == row ? GUTTER_CUR : GUTTER);
+        if (bad) {
+            // Fehlerpunkt am linken Rand (wie in IDEs)
+            double rad = fm.height() * 0.24;
+            double cy = base - fm.ascent() * 0.36;
+            double cx = rad + 4;
+            p.save();
+            p.setBrush(ERR);
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(cx, cy), rad, rad);
+            p.setPen(QPen(BG, std::max(1.5, rad * 0.28), Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(cx, cy - rad * 0.5), QPointF(cx, cy + rad * 0.1));
+            p.drawPoint(QPointF(cx, cy + rad * 0.48));
+            p.restore();
+        }
         QString num = QString::number((r == row || !cfg.relNumbers) ? r + 1 : std::abs(r - row));
         p.drawText(QRectF(0, base - QFontMetricsF(gf).ascent(), gw - 8, QFontMetricsF(gf).height()),
                    Qt::AlignRight, num);
@@ -1760,6 +1856,9 @@ void Editor::paintEvent(QPaintEvent *) {
     } else if (!msg.isEmpty()) {
         p.setPen(msgError ? ERR : FG);
         p.drawText(cr, Qt::AlignVCenter, msg);
+    } else if (row < int(errs.size()) && !errs[row].isEmpty()) {
+        p.setPen(ERR);
+        p.drawText(cr, Qt::AlignVCenter, "Stimmt nicht: " + errs[row]);
     } else if (QString pr = suggestionProblem(); !pr.isEmpty()) {
         p.setPen(HINT);
         p.drawText(cr, Qt::AlignVCenter, pr);

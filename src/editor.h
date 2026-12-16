@@ -156,6 +156,9 @@ private:
     void keyCmdline(QKeyEvent *e);
     void runCommand(const QString &cmd);
     bool handleMathEnter();
+    bool enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QString *errMsg) const;
+    QString enterGhost() const;      // "1+1=2 =" -> was Enter vorschlagen würde
+    std::vector<QString> lineErrors(int upTo) const; // falsche Gleichungen ("1=2"), leer = ok
     bool typeCaret();               // ^ als Hochzahl öffnen
     void pickResult(int dir);       // Alt+↑↓: Ergebnis einer anderen Zeile als Vorschlag
     bool isResultRow(int r) const;

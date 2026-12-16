@@ -33,6 +33,15 @@ static void sim(const char *in, const char *want) {
     printf("%s sim   %-22s -> %s\n", ok ? "ok  " : "FAIL", in, got.toUtf8().constData());
 }
 
+static void chk(const char *line, bool wantWrong) {
+    math::Defs d;
+    d['a'] = math::Value{true, math::Rational(10), 10};
+    auto r = math::equationError(QString::fromUtf8(line).split('='), d);
+    bool ok = bool(r) == wantWrong;
+    if (!ok) ++fails;
+    printf("%s check %-22s -> %s\n", ok ? "ok  " : "FAIL", line, r ? r->toUtf8().constData() : "stimmt");
+}
+
 static void tr(const char *eq, const char *op, const char *want) {
     QString err;
     auto r = math::transform(QString::fromUtf8(eq), QString::fromUtf8(op), &err);
@@ -140,6 +149,23 @@ int main() {
     def("x=7-y", "<keins>");
     def("Hallo Welt", "<keins>");
     def("b=a/4=", "b=2.5");
+
+    chk("1=2", true);
+    chk("1+1=2", false);
+    chk("1+1=2=3", true);
+    chk("1+1=2 =", false);
+    chk("√2=1.4142", false);
+    chk("√2=1.41", false);
+    chk("√2=1.42", true);
+    chk("10/3 = 3.3333", false);
+    chk("1/3=0.3", false);
+    chk("1/3=0.4", true);
+    chk("2a=20", false);
+    chk("2a=21", true);
+    chk("x+1=3", false);
+    chk("67+76i=101.3163∠48.6013", false);
+    chk("sin(30)=0.5", false);
+    chk("Hallo=Welt", false);
 
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;

@@ -109,4 +109,9 @@ std::optional<QString> simplify(const QString &text);
 std::optional<QString> transform(const QString &equation, const QString &op,
                                  QString *error = nullptr);
 
+// Stimmt die Gleichungskette? sides = Seiten zwischen den "=". Vergleicht nur Seiten,
+// die sich zu einer Zahl ausrechnen lassen; gerundete Kommazahlen (1.4142) gelten
+// als gleich, wenn sie richtig gerundet sind. Fehler -> Beschreibung "1+1 (= 2) ≠ 3".
+std::optional<QString> equationError(const QStringList &sides, const Defs &defs);
+
 } // namespace math

@@ -4,6 +4,8 @@ Ein Notizblock zum Mathe-Lernen (C++17 / Qt 6). Er hilft nur ein bisschen: Zahle
 ausgerechnet, Gleichungen löst du selbst.
 
 - `1+1=` → das Ergebnis erscheint grau, **Tab** übernimmt es
+- `1+1=2 =` → grau `↵ 2=2` (zusammengefasst in der nächsten Zeile), **Tab** übernimmt, kein Enter nötig
+- falsche Gleichungen (`1=2`) bekommen links am Rand einen roten Punkt
 - `a+b=7 | -b` **Enter** → nächste Zeile schlägt `a=7-b` vor (Umformen)
 - echte Brüche (**Strg+B**, oder `3/` + Tab), Wurzeln `√ ∛ √[n]()`, Hochzahlen mit `^`
   (**Leertaste** springt aus Bruch und Hochzahl heraus)

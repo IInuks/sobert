@@ -155,7 +155,7 @@ Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> z
 Als Befehl: <code>:@3</code> im Normalmodus fügt das Ergebnis von Zeile 3 als Zahl hinter dem Cursor ein.<br>
 Beispiel: Zeile 1 <code>3·4=12</code>, dann <code>@1+1=</code> → <code>13</code>.
 Direkt nach <code>@1</code> steht grau <code>→ 12 (Tab)</code>: <b>Tab</b> ersetzt <code>@1</code> durch die Zahl.
-Das geht genauso mit Variablen: nach <code>a</code> (mit <code>a=10</code> darüber) macht Tab daraus <code>10</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
+Das geht genauso mit Variablen: nach <code>a</code> (mit <code>a=10</code> darüber) macht Tab daraus <code>10</code>, nach <code>2a</code> wird es <code>2·10</code>. Geht auch in Definitionen: <code>a=@2</code>.<br>
 Das Ergebnis einer Zeile ist die letzte Seite, die sich ausrechnen lässt. Nicht exakte Werte wie √2
 werden ungerundet weitergegeben.</p>
 
@@ -171,6 +171,14 @@ Mit Variablen genauso: <code>2a+3a+b=7 =</code> → <code>5a+b=7</code>.</p>
 <p>Rechnung ohne Gleichung: <code>3·4+2a+a =</code> und <b>Enter</b> → die nächste Zeile beginnt mit
 <code>= </code> und schlägt <code>12+3a</code> vor. Ist nichts zusammenzufassen, aber die Variablen sind
 definiert, wird der Wert vorgeschlagen. <b>Tab</b> übernimmt immer.</p>
+<p>Enter brauchst du dafür nicht: schon nach dem <code>=</code> steht der Vorschlag grau mit ↵ dahinter
+(<code>1+1=2 =</code> → <code>↵ 2=2</code>). <b>Tab</b> macht die neue Zeile und übernimmt ihn.</p>
+
+<h3>Falsche Gleichungen</h3>
+<p>Stimmt eine Zeile nicht (<code>1=2</code>, oder <code>2a=11</code> mit <code>a=5</code>), steht links am Rand ein
+roter Punkt mit „!“. Steht der Cursor in der Zeile, erklärt die Statuszeile, was nicht passt.
+Geprüft werden nur Seiten, die sich ausrechnen lassen. Gerundete Zahlen wie <code>√2=1.4142</code> zählen als richtig.
+In der Zeile, die du gerade tippst, wird erst geprüft, wenn du sie verlässt.</p>
 
 <h3>Brüche</h3>
 <p><b>Strg+B</b> setzt einen leeren Bruch ein. Du schreibst den Zähler, mit <b>↓</b> geht es in den Nenner,

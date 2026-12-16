@@ -931,4 +931,75 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
     return outSides.join(st.spaced ? " = " : "=");
 }
 
+// ---------- Gleichung prüfen ----------
+
+namespace {
+struct NumSide {
+    QString text;
+    Cx v;
+    bool exact = false;  // exakte rationale Zahl
+    Rational r;
+    double tol = 0;      // erlaubte Abweichung (gerundete Kommazahl)
+};
+}
+
+static std::optional<NumSide> numSide(const QString &side, const Defs &defs) {
+    NumSide s;
+    s.text = side.trimmed();
+    if (s.text.isEmpty() || looksLikeText(s.text)) return std::nullopt;
+    NodeP n = parse(closeBrackets(s.text));
+    if (!n) return std::nullopt;
+    auto p = toPoly(n, defs);
+    if (p && p->isConstant()) {
+        s.exact = true;
+        s.r = p->constantValue();
+        s.v = Cx(s.r.toDouble(), 0);
+    } else {
+        if (p) // Variablen ohne Wert (außer i als imaginäre Einheit)
+            for (auto &t : p->terms)
+                for (auto &[v, e] : t.mono)
+                    if (v != 'i' || defs.count('i')) return std::nullopt;
+        auto c = toComplex(n, defs);
+        if (!c) {
+            auto d = toDouble(n, defs);
+            if (!d) return std::nullopt;
+            c = Cx(*d, 0);
+        }
+        s.v = *c;
+    }
+    // gerundete Kommazahl: 1.4142 deckt [1.41415, 1.41425] ab
+    if (isPlainNumber(s.text)) {
+        int dot = std::max(s.text.indexOf('.'), s.text.indexOf(','));
+        if (dot >= 0) s.tol = 0.5 * std::pow(10.0, -(s.text.size() - dot - 1));
+    }
+    return s;
+}
+
+std::optional<QString> equationError(const QStringList &sides, const Defs &defs) {
+    std::vector<NumSide> nums;
+    for (const QString &side : sides)
+        if (auto s = numSide(side, defs)) nums.push_back(*s);
+    Style st = detectStyle(sides.join('='));
+    auto show = [&](const NumSide &s) {
+        QString val = s.exact ? formatNumber(s.r, st)
+                    : s.v.imag() != 0 ? formatComplex(s.v, st) : formatApprox(s.v.real(), st);
+        auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
+        return bare(s.text) == bare(val) ? s.text : s.text + " (= " + val + ")";
+    };
+    for (size_t k = 1; k < nums.size(); ++k) {
+        const NumSide &a = nums[k - 1], &b = nums[k];
+        bool same;
+        if (a.exact && b.exact && a.tol == 0 && b.tol == 0) {
+            same = a.r == b.r;
+        } else {
+            double scale = std::max({1.0, std::abs(a.v), std::abs(b.v)});
+            double allowed = std::max(a.tol, b.tol) + 1e-9 * scale;
+            if (!(a.exact && b.exact)) allowed = std::max(allowed, 2e-4 * scale); // gerundete Ergebnisse
+            same = std::abs(a.v - b.v) <= allowed;
+        }
+        if (!same) return show(a) + "  ≠  " + show(b);
+    }
+    return std::nullopt;
+}
+
 } // namespace math

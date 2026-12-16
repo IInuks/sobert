@@ -48,6 +48,18 @@ int main(int argc, char **argv) {
     check(e, "Rechnung zusammengefasst", "3*4+2a+a =\n= 12+3a");
     reset(e); keys(e, "i1+1="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "1+1= Enter", "1+1=\n= 2");
+    reset(e); keys(e, "i1+1=2 ="); key(e, Qt::Key_Tab);
+    check(e, "1+1=2 = Tab ohne Enter", "1+1=2 =\n2=2");
+    reset(e); keys(e, "i2a+3a+b=7="); key(e, Qt::Key_Tab);
+    check(e, "Gleichung = Tab ohne Enter", "2a+3a+b=7=\n5a+b=7");
+    reset(e); keys(e, "i3*4+2a+a ="); key(e, Qt::Key_Tab);
+    check(e, "Rechnung = Tab ohne Enter", "3*4+2a+a =\n= 12+3a");
+    reset(e); keys(e, "ia=2"); key(e, Qt::Key_Return); keys(e, "2a"); key(e, Qt::Key_Tab);
+    check(e, "2a Tab -> 2*2", "a=2\n2*2");
+    reset(e); keys(e, "ia=2"); key(e, Qt::Key_Return); keys(e, "2*a"); key(e, Qt::Key_Tab);
+    check(e, "2*a Tab -> 2*2", "a=2\n2*2");
+    reset(e); keys(e, "ia=-3"); key(e, Qt::Key_Return); keys(e, "2a"); key(e, Qt::Key_Tab);
+    check(e, "2a Tab mit negativem a", "a=-3\n2*(-3)");
     reset(e); keys(e, "ia=10"); key(e, Qt::Key_Return); keys(e, "a+2 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "Variablenwert bei = Enter", "a=10\na+2 =\n= 12");
 
@@ -251,6 +263,15 @@ int main(int argc, char **argv) {
     e.setText("√(67^(2)+76^(2)) = 101.3163\narctan((76)/(67))=48.6013");
     keys(e, "Go@1∠@2="); key(e, Qt::Key_Tab);
     check(e, "@1∠@2 ungerundet", "√(67^(2)+76^(2)) = 101.3163\narctan((76)/(67))=48.6013\n@1∠@2=67+76i");
+
+    // Fehlerpunkt bei falscher Gleichung
+    e.setText("1+1=2\n1=2\na=5\n2a=11\n√2=1.4142");
+    keys(e, "Gk");
+    QApplication::processEvents();
+    e.grab().save("build/fehler.png");
+    reset(e); keys(e, "i1+4+6=11 =");
+    QApplication::processEvents();
+    e.grab().save("build/enter-ghost.png");
 
     // Screenshot mit Mathe-Darstellung
     for (const char *t : {"Weiß", "Karopapier", "Tafel"}) {
