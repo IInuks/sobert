@@ -16,6 +16,14 @@ static bool isComment(const QString &line) {
     return line.trimmed().startsWith("//");
 }
 
+// Teil der Zeile, mit dem gerechnet wird: ohne "# Kommentar" und ohne die ".." der Unterstreichung
+static QString calcPart(const QString &line) {
+    QString c = layout::codePart(line);
+    if (c.size() != line.size())
+        while (!c.isEmpty() && c.back().isSpace()) c.chop(1);
+    return layout::stripResultMark(c);
+}
+
 namespace {
 QColor modeColor(Editor::Mode m, const Theme &t) {
     switch (m) {
@@ -1000,7 +1008,7 @@ void Editor::keyInsert(QKeyEvent *e) {
     QString t = e->text();
     if (!t.isEmpty() && t[0].isPrint() && t != "." && layout::hasResultMark(lines[row]) && col >= lines[row].size() - 1)
         col = lines[row].size() - 2; // am Ende einer unterstrichenen Zeile vor die ".." schreiben
-    const bool comment = isComment(lines[row]);
+    const bool comment = cursorInComment();
     if (t == " " && cfg.spaceExit && !comment) {
         // Leertaste: aus Bruch / Hochzahl heraus
         if (auto end = layout::spaceExit(lines[row], col, lopts())) {
@@ -1252,7 +1260,7 @@ math::Defs Editor::defsBefore(int r, int depth) const {
     std::set<QString> global;
     for (int i = 0; i < std::min(r, int(lines.size())); ++i) {
         if (isComment(lines[i])) { keepGlobals(d, global); continue; }
-        const QString l = layout::stripResultMark(lines[i]);
+        const QString l = calcPart(lines[i]);
         QString line = (depth < 6 && l.contains('@')) ? expandRefs(l, i, depth + 1) : l;
         if (auto def = math::definition(line, d)) {
             d[def->first] = def->second;
@@ -1270,7 +1278,7 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
     std::set<QString> global;
     for (int i = 0; i < upTo; ++i) {
         if (isComment(lines[i])) { keepGlobals(d, global); continue; }
-        const QString l = layout::stripResultMark(lines[i]);
+        const QString l = calcPart(lines[i]);
         QString line = l.contains('@') ? expandRefs(l, i, 1) : l;
         int bar = line.indexOf('|');
         QString eq = bar >= 0 ? line.left(bar) : line;
@@ -1293,7 +1301,7 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
 // Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt
 std::optional<QString> Editor::lineValue(int r, int depth) const {
     if (r < 0 || r >= lines.size() || depth > 6 || isComment(lines[r])) return std::nullopt;
-    QString line = layout::stripResultMark(lines[r]);
+    QString line = calcPart(lines[r]);
     int bar = line.indexOf('|');
     if (bar >= 0) line = line.left(bar);
     QStringList parts = line.split('=');
@@ -1423,11 +1431,18 @@ QString Editor::suggestionProblem() const {
     return {};
 }
 
+// Cursor in einer //-Zeile oder hinter einem # : keine Mathe-Hilfen
+bool Editor::cursorInComment() const {
+    if (row < 0 || row >= lines.size()) return false;
+    int c = layout::commentStart(lines[row]);
+    return isComment(lines[row]) || (c >= 0 && col > c);
+}
+
 QString Editor::ghost() const {
     if (mode_ == Insert && pickRow >= 0) return pickText;
     if (mode_ != Insert || dismissed) return {};
     const QString &line = lines[row];
-    if (isComment(line)) return {};
+    if (cursorInComment()) return {};
     if (col != line.size()) return {};
     if (pendingRow == row && pendingLine.startsWith(line) && pendingLine != line)
         return pendingLine.mid(line.size());
@@ -1441,7 +1456,7 @@ std::vector<QString> Editor::fixes() const {
     if (mode_ != Insert || !cfg.fixSuggest || pickRow >= 0) return {};
     const QString &line = lines[row];
     if (col != line.size() || !line.contains('=') || line.contains('|') || line.contains('@') ||
-        isComment(line) || layout::hasResultMark(line))
+        line.contains('#') || isComment(line) || layout::hasResultMark(line))
         return {};
     math::Defs d = defsBefore(row);
     QString key = QString::number(row) + '\n' + line;
@@ -1472,15 +1487,24 @@ QString Editor::currentFix() const {
     return fx.empty() ? QString() : fx[fixIndex()];
 }
 
+// Gleichung oder Ungleichung (= < > ≤ ≥)?
+static bool hasRelation(const QString &t) {
+    for (QChar c : t)
+        if (c == '=' || c == '<' || c == '>' || c == QChar(0x2264) || c == QChar(0x2265)) return true;
+    return false;
+}
+
 QString Editor::findEquation(int r, const QString &beforePipe) const {
-    if (beforePipe.contains('=')) return beforePipe.trimmed();
+    // steht vor dem | etwas, ist das die (Un-)Gleichung – nie eine von weiter oben nehmen
+    if (!beforePipe.trimmed().isEmpty()) return hasRelation(beforePipe) ? beforePipe.trimmed() : QString();
     for (int i = r - 1; i >= 0; --i) {
-        QString t = lines[i];
+        if (isComment(lines[i])) break;
+        QString t = calcPart(lines[i]);
         int bar = t.indexOf('|');
         if (bar >= 0) t = t.left(bar);
         t = t.trimmed();
         while (t.endsWith('=')) { t.chop(1); t = t.trimmed(); }
-        if (t.contains('=')) return t;
+        if (hasRelation(t)) return t;
         if (!t.isEmpty()) break;
     }
     return {};
@@ -1489,7 +1513,7 @@ QString Editor::findEquation(int r, const QString &beforePipe) const {
 // Was "Enter" in der Zeile r vorschlagen würde (ohne etwas zu ändern).
 // false = normale neue Zeile; errMsg gesetzt = Fehler (Umformung klappt nicht).
 bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QString *errMsg) const {
-    const QString line = lines[r];
+    const QString line = layout::codePart(lines[r]);
     if (isComment(line)) return false;
     int bar = line.indexOf('|');
     QString suggestion, msg;
@@ -1499,8 +1523,9 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
         QString eq = findEquation(r, line.left(bar));
         if (eq.isEmpty()) { if (errMsg) *errMsg = "Keine Gleichung für die Umformung gefunden"; return false; }
         QString op = line.mid(bar + 1).trimmed();
-        QString err;
-        auto res = math::transform(eq, op, &err);
+        op = layout::codePart(op).trimmed();
+        QString err, note;
+        auto res = math::transform(eq, op, &err, &note);
         if (!res) { if (errMsg) *errMsg = err; return false; }
         suggestion = *res;
         bool evenRoot = op.startsWith(QChar(0x221C)) ||
@@ -1513,6 +1538,7 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
             : evenPow  ? "Tab übernimmt · Achtung: Quadrieren ist keine Äquivalenzumformung – am Ende die Probe machen"
             : logOp    ? "Tab übernimmt · Achtung: Logarithmieren geht nur, wenn beide Seiten positiv sind"
                        : "Tab übernimmt die Umformung";
+        if (!note.isEmpty()) msg = "Tab übernimmt · Achtung: " + note;
     } else {
         // "= Enter": zusammenfassen. Gleichung -> nächste Zeile schlägt "11=11" vor,
         // Rechnung -> nächste Zeile beginnt mit "= " und schlägt das Ergebnis vor.
@@ -1594,7 +1620,7 @@ QString Editor::inlineEnterSuggestion() const {
 
 // ^ öffnet eine Hochzahl: 2^ -> 2^(|), Leertaste/Tab geht wieder heraus
 bool Editor::typeCaret() {
-    if (!cfg.expMode || col == 0 || isComment(lines[row])) return false;
+    if (!cfg.expMode || col == 0 || cursorInComment()) return false;
     const QString &s = lines[row];
     int bar = s.indexOf('|');
     if (bar >= 0 && bar < col) return false; // Umformung "| ^2" bleibt wie getippt
@@ -1610,7 +1636,7 @@ bool Editor::typeCaret() {
 
 int Editor::resultCol(int r) const {
     if (isComment(lines[r])) return -1;
-    QString l = layout::stripResultMark(lines[r]);
+    QString l = calcPart(lines[r]);
     int bar = l.indexOf('|');
     if (bar >= 0) l = l.left(bar);
     int eq = l.lastIndexOf('=');
@@ -1755,7 +1781,7 @@ double Editor::cursorX() const {
 }
 
 bool Editor::fracOffer() const {
-    if (mode_ != Insert || !cfg.autoFrac || cfg.allSlashFrac || col < 2 || isComment(lines[row])) return false;
+    if (mode_ != Insert || !cfg.autoFrac || cfg.allSlashFrac || col < 2 || cursorInComment()) return false;
     const QString &s = lines[row];
     if (s[col - 1] != '/') return false;
     if (col < s.size() && s[col] == '(') return false;
@@ -1909,7 +1935,7 @@ void Editor::startEditing(bool atEnd) {
 
 // Direkt vor dem Cursor steht @2 / @-1 / @ oder eine definierte Variable -> ihr Wert
 std::optional<std::pair<int, QString>> Editor::tokenValue() const {
-    if (mode_ != Insert || col == 0 || pickRow >= 0 || isComment(lines[row])) return std::nullopt;
+    if (mode_ != Insert || col == 0 || pickRow >= 0 || cursorInComment()) return std::nullopt;
     const QString &s = lines[row];
     if (col < s.size() && (s[col].isLetterOrNumber() || s[col] == '_')) return std::nullopt;
     auto number = [this](const QString &v, int r) -> QString {
@@ -1980,7 +2006,7 @@ std::optional<std::pair<int, QString>> Editor::tokenValue() const {
 // (sin(30) -> 0.5), Klammern von Hochzahlen und Brüchen behalten ihre Klammern (^(3), (4)/(5)).
 std::optional<std::pair<int, QString>> Editor::bracketValue() const {
     const QString &s = lines[row];
-    if (isComment(s)) return std::nullopt;
+    if (cursorInComment()) return std::nullopt;
     int close = col - 1;
     int depth = 0, open = -1;
     for (int k = close; k >= 0; --k) {

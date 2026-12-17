@@ -1177,15 +1177,30 @@ static QString logText(const NodeP &n, const QString &fn, const Style &st) {
     return fn + "(" + nodeText(n, st) + ")";
 }
 
-std::optional<QString> transform(const QString &equation, const QString &opText, QString *error) {
+std::optional<QString> transform(const QString &equationIn, const QString &opText, QString *error, QString *note) {
     auto fail = [&](const QString &m) -> std::optional<QString> {
         if (error) *error = m;
         return std::nullopt;
     };
 
-    QStringList sides = equation.split('=');
+    // Ungleichung? (< > ≤ ≥, auch <= >=)
+    QString equation = equationIn;
+    equation.replace("<=", QString(QChar(0x2264))).replace(">=", QString(QChar(0x2265)));
+    QString rel = "=";
+    if (!equation.contains('=')) {
+        for (QChar c : {QChar(0x2264), QChar(0x2265), QChar('<'), QChar('>')})
+            if (equation.contains(c)) { rel = c; break; }
+    }
+    const bool ineq = rel != "=";
+    QStringList sides = equation.split(rel);
     if (sides.size() < 2) return fail("Keine Gleichung gefunden");
+    if (ineq && sides.size() > 2) return fail("Nur ein Ungleichheitszeichen pro Zeile");
+    for (const QString &side : sides)
+        if (looksLikeText(side)) return fail("Da steht Text in der Gleichung – Kommentare mit # abtrennen");
     Style st = detectStyle(equation);
+    auto joinSides = [&](const QStringList &out, const QString &r) {
+        return out.join(st.spaced ? " " + r + " " : r);
+    };
 
     QString op = opText.trimmed();
     if (op.isEmpty()) return fail("Nach | fehlt die Umformung, z.B. | -b");
@@ -1208,7 +1223,7 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
         } catch (const std::exception &e) {
             return fail(QString::fromUtf8(e.what()));
         }
-        return restoreAtoms(out.join(st.spaced ? " = " : "="), atoms);
+        return restoreAtoms(joinSides(out, rel), atoms); // log wächst: Zeichen bleibt
     }
 
     // "| √()" aus dem Zeichenmenü, "| sqrt", "| wurzel": Quadratwurzel
@@ -1252,6 +1267,19 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
         if (!an) return fail("Umformung: " + perr);
         a = toPoly(atomize(an, atoms, st), {});
         if (!a) return fail("Umformung lässt sich nicht exakt rechnen");
+    }
+
+    // Ungleichung mal/durch eine negative Zahl: Zeichen umdrehen
+    QString outRel = rel;
+    if (ineq && (kind == '*' || kind == '/')) {
+        auto v = toDouble(parse(arg), {});
+        if (!v) return fail("Ungleichung: ob " + arg + " positiv oder negativ ist, weiß ich nicht");
+        if (*v == 0) return fail(kind == '*' ? "Mal 0 geht bei Ungleichungen nicht" : "Division durch 0");
+        if (*v < 0) {
+            const QChar r = rel[0];
+            outRel = r == '<' ? ">" : r == '>' ? "<" : r == QChar(0x2264) ? QString(QChar(0x2265)) : QString(QChar(0x2264));
+            if (note) *note = "Zeichen umgedreht: " + QString(kind == '*' ? "mal" : "durch") + " eine negative Zahl";
+        }
     }
 
     const Defs none;
@@ -1307,7 +1335,7 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
     } catch (const std::exception &e) {
         return fail(QString::fromUtf8(e.what()));
     }
-    return restoreAtoms(outSides.join(st.spaced ? " = " : "="), atoms);
+    return restoreAtoms(joinSides(outSides, outRel), atoms);
 }
 
 // ---------- Gleichung prüfen ----------

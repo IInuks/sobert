@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
     check(e, "richtige Gleichung: kein Vorschlag (Tab = Einrückung)", "1+1=2    ");
     e.setText("x^(2)=9 | √()"); keys(e, "A"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "| √() zieht die Wurzel", "x^(2)=9 | √()\nx=3");
-    e.setText("&a=5\nx&=2\n// Abschnitt\na+x=7\n√[3](8)=2\n2^(3)=16"); keys(e, "GA");
+    e.setText("&a=5\nx&=2 # global\n// Abschnitt\na+x=7 # stimmt\n400*0.5^(n)<10 |:400 # Ungleichung\n0.5^(n)<0.025\n2^(3)=16"); keys(e, "GA");
     QApplication::processEvents();
     e.grab().save("build/korrektur.png");
 
@@ -238,6 +238,16 @@ int main(int argc, char **argv) {
     check(e, "normales b ist hinter // weg", "&a=5\nb=2\n//\nb    ");
     e.setText("&a=5\n//\na=7\n//"); keys(e, "Goa"); key(e, Qt::Key_Tab);
     check(e, "neu gesetztes globales a bleibt global", "&a=5\n//\na=7\n//\n7");
+
+    // # Kommentare: ab # wird nicht gerechnet
+    e.setText("a=5 # Seite a"); keys(e, "Goa+1="); key(e, Qt::Key_Tab);
+    check(e, "Variable mit # Kommentar", "a=5 # Seite a\na+1=6");
+    e.setText("x+1=3 | -1 # minus eins"); keys(e, "A"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Umformung mit # Kommentar", "x+1=3 | -1 # minus eins\nx=2");
+    e.setText("x=2 # 2^"); keys(e, "A^");
+    check(e, "^ im Kommentar bleibt ^", "x=2 # 2^^");
+    e.setText("b=0.89 ich denke nicht\n400*0.5^(n)<10 |:400"); keys(e, "GA"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "Ungleichung nimmt nicht die Zeile darüber", "b=0.89 ich denke nicht\n400*0.5^(n)<10 |:400\n0.5^(n)<0.025");
 
     // Doppelt unterstrichene Ergebnisse + Alt+↑↓
     e.setText("1+1=2..\ntext\n3*4=12\nx=5..\n7");

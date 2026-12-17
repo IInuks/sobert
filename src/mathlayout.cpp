@@ -651,7 +651,48 @@ bool isMathy(const QString &line) {
     return false;
 }
 
+// Kommentar hinter # : schräg und gedämpft, Cursor-Stellen wie normaler Text
+struct CommentBox : TextBox {
+    void draw(QPainter &p, double x, double base) const override {
+        p.save();
+        QPen pen = p.pen();
+        QColor c = pen.color();
+        c.setAlphaF(c.alphaF() * 0.55);
+        pen.setColor(c);
+        p.setPen(pen);
+        TextBox::draw(p, x, base);
+        p.restore();
+    }
+};
+
+static BoxP layoutCode(const QString &line, const QFont &font, const Options &opt);
+
+int commentStart(const QString &line) { return line.indexOf('#'); }
+
+QString codePart(const QString &line) {
+    int c = commentStart(line);
+    return c < 0 ? line : line.left(c);
+}
+
 BoxP layoutLine(const QString &line, const QFont &font, const Options &opt) {
+    int c = commentStart(line);
+    if (c < 0) return layoutCode(line, font, opt);
+    auto row = std::make_shared<RowBox>();
+    if (c > 0) row->add(layoutCode(line.left(c), font, opt));
+    auto cb = std::make_shared<CommentBox>();
+    cb->t = line.mid(c);
+    cb->f = font;
+    cb->f.setItalic(true);
+    cb->src = c;
+    QFontMetricsF fm(cb->f);
+    cb->w = fm.horizontalAdvance(cb->t);
+    cb->asc = fm.ascent();
+    cb->desc = fm.descent();
+    row->add(cb);
+    return row;
+}
+
+static BoxP layoutCode(const QString &line, const QFont &font, const Options &opt) {
     Layouter L;
     L.base = font;
     if (hasResultMark(line)) {

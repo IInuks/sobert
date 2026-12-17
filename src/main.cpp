@@ -158,6 +158,8 @@ Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> z
 <p>Eine Zeile, die mit <code>//</code> beginnt, ist ein Kommentar (z.B. <code>// Aufgabe 2</code>): darin wird
 nichts gerechnet, und sie teilt die Datei in Abschnitte (wird als Linie gezeigt). Darunter sind alle
 Variablen von oben vergessen, <code>a</code> kann neu definiert werden.</p>
+<p>Mit <code>#</code> geht ein Kommentar bis zum Zeilenende, wie in Python: <code>b=0.8909 # 89 % ist viel</code>.
+Davor wird normal gerechnet, dahinter nichts (wird schräg und gedämpft gezeigt). Die Variablen bleiben erhalten.</p>
 <p>Globale Variablen: <code>&amp;g=9.81</code> oder <code>g&amp;=9.81</code> – das <code>&amp;</code> gehört nicht zum Namen
 (danach einfach <code>g</code> schreiben). Eine globale Variable wird von <code>//</code> nicht vergessen.</p>
 <p>Namen dürfen auch länger sein: <code>xl=1+1</code> definiert <code>xl</code> (= 2), genauso <code>rp1=7</code>.
@@ -184,6 +186,9 @@ Die Umformung kann auch allein in der Zeile unter der Gleichung stehen: <code>| 
 <p>Erlaubt: <code>| +x</code> <code>| -3</code> <code>| ·2</code> <code>| :4</code> <code>| /(a+b)</code>
 <code>| ^2</code> <code>| ²</code> <code>| √</code> <code>| ∛</code> <code>| √[n]</code>
 (auch <code>| √()</code> aus dem Zeichenmenü oder <code>| sqrt</code>)</p>
+<p>Ungleichungen gehen genauso: <code>400·0.5^n&lt;10 | :400</code> → <code>0.5^(n)&lt;0.025</code>. Mal oder durch eine
+negative Zahl dreht das Zeichen um (auch <code>| :ln(0.5)</code>, weil ln(0.5) negativ ist). <code>&lt;=</code> und
+<code>&gt;=</code> werden zu ≤ und ≥.</p>
 <p>Unbekannte in der Hochzahl: <code>5000·1.03^n=8000 | :5000</code> → <code>1.03^(n)=1.6</code>, dann
 <code>| log</code> (oder <code>| ln</code>) → <code>n·log(1.03)=log(1.6)</code>, dann <code>| :log(1.03)</code>.</p>
 <p>Quadrieren: <code>√(x+7)=x+1 | ^2</code> → <code>x+7=x^2+2x+1</code>. Logarithmieren löst mit den

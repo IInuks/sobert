@@ -35,6 +35,10 @@ using BoxP = std::shared_ptr<Box>;
 
 BoxP layoutLine(const QString &line, const QFont &font, const Options &opt);
 
+// Kommentar mit #: Stelle des # (oder -1) und der Teil davor, der gerechnet wird
+int commentStart(const QString &line);
+QString codePart(const QString &line);
+
 // alle Cursor-Stellen der gesetzten Zeile
 std::vector<Stop> caretStops(const BoxP &b);
 

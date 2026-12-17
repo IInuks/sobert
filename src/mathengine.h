@@ -121,8 +121,9 @@ QString closeBrackets(const QString &s);
 std::optional<QString> simplify(const QString &text);
 
 // Gleichung umformen: equation = "a+b=7", op = "-b" -> "a=7-b"
+// Ungleichungen (< > ≤ ≥) gehen auch: mal/durch eine negative Zahl dreht das Zeichen um (note).
 std::optional<QString> transform(const QString &equation, const QString &op,
-                                 QString *error = nullptr);
+                                 QString *error = nullptr, QString *note = nullptr);
 
 // Stimmt die Gleichungskette? sides = Seiten zwischen den "=". Vergleicht nur Seiten,
 // die sich zu einer Zahl ausrechnen lassen; gerundete Kommazahlen (1.4142) gelten

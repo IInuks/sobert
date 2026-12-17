@@ -194,6 +194,7 @@ private:
     QString suggestionProblem() const;
     static QString normalizeInput(QString t);
     QString ghost() const;
+    bool cursorInComment() const;       // in //-Zeile oder hinter #
     std::vector<QString> fixes() const;  // falsche Gleichung am Cursor: richtige Varianten
     int fixIndex() const;                // gerade gezeigte Variante
     QString currentFix() const;

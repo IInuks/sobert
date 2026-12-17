@@ -267,6 +267,14 @@ int main() {
     def("&b=5", "b=5");
     def("b& = 5", "b=5");
     ev("&a+1", "11");
+    // Ungleichungen
+    tr("400*0.5^(n)<10", ":400", "0.5^(n)<0.025");
+    tr("0.5^(n)<0.025", "ln", "n*ln(0.5)<ln(0.025)");
+    tr("n*ln(0.5)<ln(0.025)", ":ln(0.5)", "n>(ln(0.025))/(ln(0.5))");
+    tr("-2x>6", ":(-2)", "x<-3");
+    tr("x+1<=5", "-1", "x≤4");
+    tr("-2x>6", ":-2", "x<-3");
+    tr("b=0.8909 ich denke nicht", ":400", "<Fehler: Da steht Text in der Gleichung – Kommentare mit # abtrennen>");
     // Wurzel ziehen mit |
     tr("x^2=9", "√", "x=3");
     tr("x^2=9", "√()", "x=3");
