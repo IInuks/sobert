@@ -92,6 +92,9 @@ std::optional<QString> evaluate(const QString &expr, const Defs &defs, const Sty
 // Zeile "a = 10" (oder "b = 2a + 1" mit bekanntem a, "xl = 1+1") -> Definition
 std::optional<std::pair<QString, Value>> definition(const QString &line, const Defs &defs);
 
+// "&a=5" oder "a&=5": Definition einer globalen Variablen (gilt auch hinter //)
+bool isGlobalDefinition(const QString &line);
+
 // Winkel in Grad (true) oder Bogenmaß (false) für sin, cos, tan, arcsin, …
 void setDegrees(bool on);
 bool degrees();

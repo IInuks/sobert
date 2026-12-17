@@ -218,9 +218,26 @@ int main(int argc, char **argv) {
     check(e, "richtige Gleichung: kein Vorschlag (Tab = Einrückung)", "1+1=2    ");
     e.setText("x^(2)=9 | √()"); keys(e, "A"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "| √() zieht die Wurzel", "x^(2)=9 | √()\nx=3");
-    e.setText("2^(3)=16"); keys(e, "A");
+    e.setText("&a=5\nx&=2\n// Abschnitt\na+x=7\n√[3](8)=2\n2^(3)=16"); keys(e, "GA");
     QApplication::processEvents();
     e.grab().save("build/korrektur.png");
+
+    // n-te Wurzel aus dem Zeichenmenü: Tab / Leertaste / ] gehen vom Index in die Wurzel
+    reset(e); keys(e, "i"); e.insertSnippet(QString::fromUtf8("√[]()"), 3); keys(e, "3"); key(e, Qt::Key_Tab); keys(e, "8");
+    check(e, "√[3] Tab 8", QString::fromUtf8("√[3](8)"));
+    reset(e); keys(e, "i"); e.insertSnippet(QString::fromUtf8("√[]()"), 3); keys(e, "3 8");
+    check(e, "√[3] Leertaste 8", QString::fromUtf8("√[3](8)"));
+    reset(e); keys(e, "i"); e.insertSnippet(QString::fromUtf8("√[]()"), 3); keys(e, "3]8");
+    check(e, "√[3] ] 8", QString::fromUtf8("√[3](8)"));
+    // globale Variablen: & davor oder dahinter, // setzt sie nicht zurück
+    e.setText("&a=5\nb=2\n//"); keys(e, "Goa+1="); key(e, Qt::Key_Tab);
+    check(e, "&a gilt hinter //", "&a=5\nb=2\n//\na+1=6");
+    e.setText("x&=3\n//"); keys(e, "Go2x="); key(e, Qt::Key_Tab);
+    check(e, "x& gilt hinter //", "x&=3\n//\n2x=6");
+    e.setText("&a=5\nb=2\n//"); keys(e, "Gob"); key(e, Qt::Key_Tab);
+    check(e, "normales b ist hinter // weg", "&a=5\nb=2\n//\nb    ");
+    e.setText("&a=5\n//\na=7\n//"); keys(e, "Goa"); key(e, Qt::Key_Tab);
+    check(e, "neu gesetztes globales a bleibt global", "&a=5\n//\na=7\n//\n7");
 
     // Doppelt unterstrichene Ergebnisse + Alt+↑↓
     e.setText("1+1=2..\ntext\n3*4=12\nx=5..\n7");

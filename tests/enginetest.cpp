@@ -264,6 +264,9 @@ int main() {
     chk("sin(30)=0.5", false);
     chk("Hallo=Welt", false);
 
+    def("&b=5", "b=5");
+    def("b& = 5", "b=5");
+    ev("&a+1", "11");
     // Wurzel ziehen mit |
     tr("x^2=9", "√", "x=3");
     tr("x^2=9", "√()", "x=3");

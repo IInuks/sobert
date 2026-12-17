@@ -199,7 +199,8 @@ struct Parser {
     int i = 0;
     QString err;
 
-    void skip() { while (i < s.size() && s[i].isSpace()) ++i; }
+    // & markiert globale Variablen (&a=5) und gehört nicht zur Rechnung
+    void skip() { while (i < s.size() && (s[i].isSpace() || s[i] == '&')) ++i; }
     QChar peek() { skip(); return i < s.size() ? s[i] : QChar(); }
 
     static bool isMulOp(QChar c) {
@@ -961,6 +962,7 @@ std::optional<std::pair<QString, Value>> definition(const QString &lineIn, const
     QStringList parts = line.split('=');
     if (parts.size() < 2) return std::nullopt;
     QString name = parts[0].trimmed();
+    name.remove('&').remove(' '); // "&a = 5" / "a& = 5": globale Variable a
     if (!validName(name)) return std::nullopt;
     // die erste Seite, die sich ausrechnen lässt, ist die genaueste: "w=2π50=314.1593"
     // speichert 100π und nicht die gerundete 314.1593
@@ -985,6 +987,11 @@ std::optional<std::pair<QString, Value>> definition(const QString &lineIn, const
         return std::make_pair(name, v);
     }
     return std::nullopt;
+}
+
+bool isGlobalDefinition(const QString &line) {
+    int eq = line.indexOf('=');
+    return eq > 0 && line.left(eq).contains('&');
 }
 
 std::optional<QString> simplify(const QString &text) {

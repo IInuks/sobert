@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <QGuiApplication>
 #include <QInputMethodEvent>
+#include <set>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QRegularExpression>
@@ -1023,6 +1024,7 @@ void Editor::keyInsert(QKeyEvent *e) {
         QChar next = col < ln.size() ? ln[col] : QChar();
         if (cfg.autoClose && !comment && t.size() == 1 && (t == ")" || t == "]") && next == t[0]) {
             ++col; // schließende Klammer überspringen
+            if (t == "]" && col < ln.size() && ln[col] == '(' && col >= 2) col += 1; // √[3] -> in die Wurzel
             return;
         }
         if (cfg.autoClose && !comment && t == "=" && (next == ')' || next == ']')) {
@@ -1240,13 +1242,22 @@ void Editor::toggleRaw() {
 
 // ================= Mathe =================
 
+// "//" setzt die Variablen zurück, außer den globalen (&a=5)
+static void keepGlobals(math::Defs &d, const std::set<QString> &global) {
+    for (auto it = d.begin(); it != d.end();) it = global.count(it->first) ? std::next(it) : d.erase(it);
+}
+
 math::Defs Editor::defsBefore(int r, int depth) const {
     math::Defs d;
+    std::set<QString> global;
     for (int i = 0; i < std::min(r, int(lines.size())); ++i) {
-        if (isComment(lines[i])) { d.clear(); continue; }
+        if (isComment(lines[i])) { keepGlobals(d, global); continue; }
         const QString l = layout::stripResultMark(lines[i]);
         QString line = (depth < 6 && l.contains('@')) ? expandRefs(l, i, depth + 1) : l;
-        if (auto def = math::definition(line, d)) d[def->first] = def->second;
+        if (auto def = math::definition(line, d)) {
+            d[def->first] = def->second;
+            if (math::isGlobalDefinition(line)) global.insert(def->first);
+        }
     }
     return d;
 }
@@ -1256,8 +1267,9 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
     upTo = std::min(upTo, int(lines.size()));
     std::vector<QString> out(upTo);
     math::Defs d;
+    std::set<QString> global;
     for (int i = 0; i < upTo; ++i) {
-        if (isComment(lines[i])) { d.clear(); continue; }
+        if (isComment(lines[i])) { keepGlobals(d, global); continue; }
         const QString l = layout::stripResultMark(lines[i]);
         QString line = l.contains('@') ? expandRefs(l, i, 1) : l;
         int bar = line.indexOf('|');
@@ -1270,7 +1282,10 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
             if (sides.size() >= 2 && math::definition(eq, d)) sides.removeFirst();
             if (auto err = math::equationError(sides, d)) out[i] = *err;
         }
-        if (auto def = math::definition(line, d)) d[def->first] = def->second;
+        if (auto def = math::definition(line, d)) {
+            d[def->first] = def->second;
+            if (math::isGlobalDefinition(line)) global.insert(def->first);
+        }
     }
     return out;
 }

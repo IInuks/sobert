@@ -158,6 +158,8 @@ Die aktuellen Werte stehen unten rechts in der Statuszeile (<code>:vars</code> z
 <p>Eine Zeile, die mit <code>//</code> beginnt, ist ein Kommentar (z.B. <code>// Aufgabe 2</code>): darin wird
 nichts gerechnet, und sie teilt die Datei in Abschnitte (wird als Linie gezeigt). Darunter sind alle
 Variablen von oben vergessen, <code>a</code> kann neu definiert werden.</p>
+<p>Globale Variablen: <code>&amp;g=9.81</code> oder <code>g&amp;=9.81</code> – das <code>&amp;</code> gehört nicht zum Namen
+(danach einfach <code>g</code> schreiben). Eine globale Variable wird von <code>//</code> nicht vergessen.</p>
 <p>Namen dürfen auch länger sein: <code>xl=1+1</code> definiert <code>xl</code> (= 2), genauso <code>rp1=7</code>.
 Ein definierter Name gilt vor einzelnen Buchstaben: <code>xl</code> ist dann 2, nicht <code>x·l</code>.
 Ist <code>xl</code> nicht definiert, bleibt es <code>x·l</code> wie bisher.

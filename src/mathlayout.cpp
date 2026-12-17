@@ -595,12 +595,21 @@ std::optional<int> jumpIn(const std::vector<LP> &v, int pos, bool down) {
     return std::nullopt;
 }
 
+// Cursor im Index einer Wurzel √[n](…) -> an den Anfang des Radikanden
+std::optional<int> rootIndexExit(const LP &n, int pos) {
+    if (n->kind != LNode::Root || !n->a || !n->b || n->a->s0 < 0 || n->b->s0 < 0) return std::nullopt;
+    if (pos < n->a->s0 || pos > n->a->s1 || pos >= n->b->s0) return std::nullopt;
+    if (pos == n->a->s0 && n->a->s0 == n->s0) return std::nullopt; // vor der Wurzel
+    return content(n->b).first;
+}
+
 std::optional<int> endIn(const std::vector<LP> &v, int pos) {
     for (auto &n : v) {
         if (n->s0 < 0 || pos <= n->s0 || pos >= n->s1) continue;
         std::vector<LP> kids;
         children(n, kids);
         if (auto r = endIn(kids, pos)) return r;
+        if (auto r = rootIndexExit(n, pos)) return r;
         if (n->kind == LNode::Frac || n->kind == LNode::Root || n->kind == LNode::Sup) return n->s1;
     }
     return std::nullopt;
@@ -617,6 +626,7 @@ std::optional<int> exitIn(const std::vector<LP> &v, int pos) {
         children(n, kids);
         if (auto r = exitIn(kids, pos); r && *r != pos) return r;
         if (n->s1 == pos) continue;
+        if (auto r = rootIndexExit(n, pos)) return r;
         if (n->kind == LNode::Frac && (inside(n->a) || inside(n->b))) return n->s1;
         if (n->kind == LNode::Sup && inside(n->b)) return n->s1;
     }
