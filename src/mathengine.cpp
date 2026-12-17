@@ -998,14 +998,28 @@ std::optional<QString> simplify(const QString &text) {
     // Wörter (3+ Buchstaben am Stück) sind Text, keine Rechnung
     if (looksLikeText(text)) return std::nullopt;
     Style st = detectStyle(text);
-    QStringList out;
-    for (const QString &side : text.split('=')) {
-        if (side.trimmed().isEmpty()) return std::nullopt;
-        auto p = toPoly(parse(side), {});
-        if (!p) return std::nullopt;
-        out << format(*p, st);
+    // an = < > ≤ ≥ ≠ teilen, die Zeichen merken (5<2+21+1+3 -> 5<27)
+    QString t = text;
+    t.replace("<=", QString(QChar(0x2264))).replace(">=", QString(QChar(0x2265))).replace("!=", QString(QChar(0x2260)));
+    auto isRel = [](QChar c) {
+        return c == '=' || c == '<' || c == '>' || c == QChar(0x2264) || c == QChar(0x2265) || c == QChar(0x2260);
+    };
+    QStringList sides, rels;
+    QString cur;
+    for (QChar c : t) {
+        if (isRel(c)) { sides << cur; rels << QString(c); cur.clear(); }
+        else cur += c;
     }
-    return out.join(st.spaced ? " = " : "=");
+    sides << cur;
+    QString out;
+    for (int k = 0; k < sides.size(); ++k) {
+        if (sides[k].trimmed().isEmpty()) return std::nullopt;
+        auto p = toPoly(parse(sides[k]), {});
+        if (!p) return std::nullopt;
+        if (k > 0) out += st.spaced ? " " + rels[k - 1] + " " : rels[k - 1];
+        out += format(*p, st);
+    }
+    return out;
 }
 
 // ---------- Teile, die keine Polynome sind (1.03^n, log(5), π, √2) ----------

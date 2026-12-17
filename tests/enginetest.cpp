@@ -275,6 +275,10 @@ int main() {
     tr("x+1<=5", "-1", "x≤4");
     tr("-2x>6", ":-2", "x<-3");
     tr("b=0.8909 ich denke nicht", ":400", "<Fehler: Da steht Text in der Gleichung – Kommentare mit # abtrennen>");
+    sim("5<+2+21+1+3", "5<27");
+    sim("5 < 2+21+1+3", "5 < 27");
+    sim("(1)/(2)+(1)/(4)>x+x", "0.75>2x");
+    sim("2a+3a<=10", "5a≤10");
     // Wurzel ziehen mit |
     tr("x^2=9", "√", "x=3");
     tr("x^2=9", "√()", "x=3");

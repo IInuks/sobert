@@ -249,6 +249,12 @@ int main(int argc, char **argv) {
     e.setText("b=0.89 ich denke nicht\n400*0.5^(n)<10 |:400"); keys(e, "GA"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
     check(e, "Ungleichung nimmt nicht die Zeile darüber", "b=0.89 ich denke nicht\n400*0.5^(n)<10 |:400\n0.5^(n)<0.025");
 
+    // Zusammenfassen mit = auch bei Ungleichungen
+    reset(e); keys(e, "i5<+2+21+1+3="); key(e, Qt::Key_Tab);
+    check(e, "5<+2+21+1+3= Tab", "5<+2+21+1+3=5<27");
+    reset(e); keys(e, "i2x+x>9 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "2x+x>9 = Enter Tab", "2x+x>9 =\n3x>9");
+
     // Doppelt unterstrichene Ergebnisse + Alt+↑↓
     e.setText("1+1=2..\ntext\n3*4=12\nx=5..\n7");
     keys(e, "GA+");

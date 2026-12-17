@@ -1550,7 +1550,7 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
         if (body.startsWith('=')) body = body.mid(1).trimmed();
         if (body.isEmpty()) return false;
         auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
-        if (body.contains('=')) {
+        if (hasRelation(body)) {
             body = expandRefs(body, r);
             auto simp = cfg.simplify ? math::simplify(body) : std::nullopt;
             suggestion = simp ? *simp : body;
