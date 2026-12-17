@@ -27,6 +27,7 @@ public:
         bool expMode = true;       // ^ öffnet eine Hochzahl ^() zum Reinschreiben
         bool spaceExit = true;     // Leertaste springt aus Bruch/Hochzahl
         bool startInsert = true;   // nach Öffnen/Neu im Einfügemodus (Datei: am Ende)
+        bool fixSuggest = true;    // falsche Gleichung: Korrektur vorschlagen (Strg+↑↓ blättert)
         bool jumpMarked = true;    // Alt+↑↓: nur doppelt unterstrichene Ergebnisse (sonst alle)
         int decimals = 4;          // Nachkommastellen bei gerundeten Ergebnissen
         QString theme = "Dunkel";
@@ -125,6 +126,10 @@ private:
     bool dismissed = false;
     int pickRow = -1;          // Alt+↑↓: Zeile, deren Ergebnis gerade vorgeschlagen wird
     QString pickText;
+    int fixIdx = 0, fixRow = -1; // Strg+↑↓: welche Korrektur gerade gezeigt wird
+    QString fixLine;
+    mutable QString fixKey;      // Zwischenspeicher für fixes()
+    mutable std::vector<QString> fixList;
 
     // Darstellung
     Settings cfg;
@@ -189,6 +194,9 @@ private:
     QString suggestionProblem() const;
     static QString normalizeInput(QString t);
     QString ghost() const;
+    std::vector<QString> fixes() const;  // falsche Gleichung am Cursor: richtige Varianten
+    int fixIndex() const;                // gerade gezeigte Variante
+    QString currentFix() const;
     QString findEquation(int r, const QString &beforePipe) const;
 
     // --- Zeichnen ---

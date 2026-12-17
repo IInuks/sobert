@@ -203,6 +203,25 @@ int main(int argc, char **argv) {
     reset(e); keys(e, "ia b");
     check(e, "normale Leertaste", "a b");
 
+    // Falsche Gleichung: richtige Variante vorschlagen, Strg+↑↓ blättert, Tab übernimmt
+    reset(e); keys(e, "i3=4"); key(e, Qt::Key_Tab);
+    check(e, "3=4 Tab -> 3+1=4", "3+1=4");
+    e.setText("2^(3)=16"); keys(e, "A"); key(e, Qt::Key_Tab);
+    check(e, "2^3=16 Tab -> 2^4=16", "2^(4)=16");
+    reset(e); keys(e, "i2=1"); key(e, Qt::Key_Down, Qt::ControlModifier); key(e, Qt::Key_Tab);
+    check(e, "2=1 Strg+↓ Tab -> 1=1", "1=1");
+    reset(e); keys(e, "i2=1"); key(e, Qt::Key_Up, Qt::ControlModifier); key(e, Qt::Key_Tab);
+    check(e, "2=1 Strg+↑ Tab -> letzte Variante 2^0=1", "2^(0)=1");
+    e.setText("a=5\nx=2a=11"); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "Kette mit Variable: nur die letzte Gleichung", "a=5\nx=2.2a=11");
+    reset(e); keys(e, "i1+1=2"); key(e, Qt::Key_Tab);
+    check(e, "richtige Gleichung: kein Vorschlag (Tab = Einrückung)", "1+1=2    ");
+    e.setText("x^(2)=9 | √()"); keys(e, "A"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "| √() zieht die Wurzel", "x^(2)=9 | √()\nx=3");
+    e.setText("2^(3)=16"); keys(e, "A");
+    QApplication::processEvents();
+    e.grab().save("build/korrektur.png");
+
     // Doppelt unterstrichene Ergebnisse + Alt+↑↓
     e.setText("1+1=2..\ntext\n3*4=12\nx=5..\n7");
     keys(e, "GA+");

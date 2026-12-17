@@ -67,6 +67,17 @@ static void tr(const char *eq, const char *op, const char *want) {
     printf("%s trans %-14s | %-6s -> %s\n", ok ? "ok  " : "FAIL", eq, op, got.toUtf8().constData());
 }
 
+static void fix(const char *left, const char *right, const char *want) {
+    math::Defs d;
+    d["a"] = math::Value{true, math::Rational(10), 10};
+    auto v = math::corrections(QString::fromUtf8(left), QString::fromUtf8(right), d);
+    QStringList l(v.begin(), v.end());
+    QString got = l.join("  |  ");
+    bool ok = got == QString::fromUtf8(want);
+    if (!ok) ++fails;
+    printf("%s fix   %s=%s -> %s\n", ok ? "ok  " : "FAIL", left, right, got.toUtf8().constData());
+}
+
 int main() {
     math::setDecimals(6);
     ev("√2", "1.414214");
@@ -252,6 +263,22 @@ int main() {
     chk("67+76i=101.3163∠48.6013", false);
     chk("sin(30)=0.5", false);
     chk("Hallo=Welt", false);
+
+    // Wurzel ziehen mit |
+    tr("x^2=9", "√", "x=3");
+    tr("x^2=9", "√()", "x=3");
+    tr("x^2=9", "sqrt", "x=3");
+    tr("x^3=8", "√[3]()", "x=2");
+    tr("x^2=7", "√()", "x=√7");
+    // Korrektur-Vorschläge bei falschen Gleichungen
+    fix("3", "4", "3+1=4  |  4=4");
+    fix("2^(3)", "16", "2^(4)=16  |  2^(3)=8  |  2^(3)+8=16  |  2^(3)*2=16");
+    fix("2", "1", "2-1=1  |  1=1  |  2:2=1  |  2^(0)=1");
+    fix("3+1", "5", "3+2=5  |  4+1=5  |  3+1=4  |  3+1+1=5");
+    fix("3 + 4 ", " 8", "3 + 5 = 8  |  4 + 4 = 8  |  3 + 4 = 7  |  3 + 4 + 1 = 8");
+    fix("2a", "25", "2.5a=25  |  2a=20  |  2a+5=25");
+    fix("2*3", "7", "2*3.5=7  |  2*3=6  |  2*3+1=7");
+    fix("9", "3", "9-6=3  |  3=3  |  9:3=3  |  √(9)=3");
 
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;

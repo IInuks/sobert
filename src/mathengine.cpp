@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <complex>
 #include <stdexcept>
 
@@ -1203,6 +1204,14 @@ std::optional<QString> transform(const QString &equation, const QString &opText,
         return restoreAtoms(out.join(st.spaced ? " = " : "="), atoms);
     }
 
+    // "| √()" aus dem Zeichenmenü, "| sqrt", "| wurzel": Quadratwurzel
+    for (const char *w : {"sqrt", "wurzel", "root"})
+        if (op.startsWith(w, Qt::CaseInsensitive)) op = QString(SQRT) + op.mid(int(strlen(w)));
+    if (op.startsWith(SQRT) || op.startsWith(CBRT) || op.startsWith(QDRT)) {
+        op.remove(' ');
+        while (op.endsWith("()")) op.chop(2);
+        if (op.endsWith("[]")) op.chop(2);
+    }
     QChar kind = op[0];
     QString arg = op.mid(1).trimmed();
     if (kind == QChar(0x2212) || kind == QChar(0x2013)) kind = '-';
@@ -1363,6 +1372,183 @@ std::optional<QString> equationError(const QStringList &sides, const Defs &defs)
         if (!same) return show(a) + "  ≠  " + show(b);
     }
     return std::nullopt;
+}
+
+// ---------- Korrektur-Vorschläge ----------
+
+// "schöne" Zahl: höchstens 3 Nachkommastellen
+static std::optional<QString> niceNumber(double x, const Style &st) {
+    if (!std::isfinite(x) || std::abs(x) > 1e9) return std::nullopt;
+    double k = std::round(x * 1000.0);
+    if (std::abs(x * 1000.0 - k) > 1e-6 * std::max(1.0, std::abs(x * 1000.0))) return std::nullopt;
+    QString t = QString::number(k / 1000.0, 'f', 3);
+    while (t.endsWith('0')) t.chop(1);
+    if (t.endsWith('.')) t.chop(1);
+    if (t == "-0") t = "0";
+    if (st.comma) t.replace('.', ',');
+    return t;
+}
+
+static std::optional<double> realValue(const QString &side, const Defs &defs) {
+    auto s = numSide(side, defs);
+    if (!s || std::abs(s->v.imag()) > 1e-12) return std::nullopt;
+    return s->exact ? s->r.toDouble() : s->v.real();
+}
+
+std::vector<QString> corrections(const QString &left, const QString &right, const Defs &defs) {
+    std::vector<QString> out;
+    auto L = numSide(left, defs), R = numSide(right, defs);
+    if (!L || !R || std::abs(L->v.imag()) > 1e-12 || std::abs(R->v.imag()) > 1e-12) return out;
+    const double V = L->v.real(), T = R->v.real();
+    Style st = detectStyle(left + "=" + right);
+    const QString sp = st.spaced ? " " : "";
+    const QString lt = left.trimmed();
+    // Leerzeichen um das = wie gehabt
+    int lead = 0;
+    while (lead < left.size() && left[lead].isSpace()) ++lead;
+    const QString lpad = left.left(lead), eqL = left.mid(lead + lt.size());
+    auto line = [&](const QString &newLeft, const QString &newRight) {
+        return lpad + newLeft + eqL + "=" + newRight;
+    };
+    auto push = [&](const QString &l, const QString &r) {
+        QString c = line(l, r);
+        if (std::find(out.begin(), out.end(), c) != out.end()) return;
+        if (equationError({l, r}, defs)) return; // muss wirklich stimmen
+        out.push_back(c);
+    };
+    const bool plain = isPlainNumber(lt);
+    const QString mul = (left + right).contains(QChar(0x00B7)) ? QString(QChar(0x00B7)) : "*";
+    // für · und : nur bei + - oben einklammern, für ^ alles außer Zahl/Klammer
+    auto topLevel = [](const QString &e, const QString &ops) {
+        int depth = 0;
+        for (int i = 0; i < e.size(); ++i) {
+            QChar c = e[i];
+            if (c == '(' || c == '[') ++depth;
+            else if (c == ')' || c == ']') --depth;
+            else if (depth == 0 && i > 0 && ops.contains(c)) return true;
+        }
+        return e.startsWith('-');
+    };
+    auto factor = [&](const QString &e) { return topLevel(e, "+-\u2212") ? "(" + e + ")" : e; };
+    auto base = [&](const QString &e) {
+        if (isPlainNumber(e) && !e.startsWith('-')) return e;
+        if (e.startsWith('(')) { // eine einzige Klammer um alles?
+            int depth = 0, i = 0;
+            for (; i < e.size(); ++i) {
+                if (e[i] == '(') ++depth;
+                else if (e[i] == ')' && --depth == 0) break;
+            }
+            if (i == e.size() - 1) return e;
+        }
+        return "(" + e + ")";
+    };
+    // 1) eine Zahl der Rechnung ändern (die hinterste zuerst)
+    if (!plain) {
+        struct Lit { int pos, len; double val; };
+        std::vector<Lit> lits;
+        for (int i = 0; i < left.size();) {
+            QChar c = left[i];
+            bool startOk = c.isDigit() && (i == 0 || !(left[i - 1].isLetterOrNumber() || left[i - 1] == '.' ||
+                                                      left[i - 1] == ',' || left[i - 1] == '['));
+            if (!startOk) { ++i; continue; }
+            int j = i;
+            while (j < left.size() && left[j].isDigit()) ++j;
+            if (j + 1 < left.size() && (left[j] == '.' || left[j] == ',') && left[j + 1].isDigit()) {
+                ++j;
+                while (j < left.size() && left[j].isDigit()) ++j;
+            }
+            QString t = left.mid(i, j - i);
+            t.replace(',', '.');
+            lits.push_back({i, j - i, t.toDouble()});
+            i = j;
+        }
+        if (lits.size() > 6) lits.erase(lits.begin(), lits.end() - 6);
+        for (auto it = lits.rbegin(); it != lits.rend(); ++it) {
+            const Lit lit = *it;
+            auto textWith = [&](const QString &num) {
+                QString n = num;
+                if (n.startsWith('-') && lit.pos > 0) {
+                    QChar b = left[lit.pos - 1];
+                    if (!(b == '(' || b.isSpace())) n = "(" + n + ")";
+                }
+                return left.left(lit.pos) + n + left.mid(lit.pos + lit.len);
+            };
+            auto f = [&](double x) -> std::optional<double> {
+                auto t = niceNumber(x, {});
+                if (!t) return std::nullopt;
+                return realValue(textWith(*t), defs);
+            };
+            std::optional<double> best;
+            auto f1 = f(1), f2 = f(2), f3 = f(3);
+            if (f1 && f2 && f3 && std::abs((*f2 - *f1) - (*f3 - *f2)) < 1e-9 * std::max(1.0, std::abs(*f3)) &&
+                std::abs(*f2 - *f1) > 1e-12) {
+                // linear in dieser Zahl: direkt ausrechnen
+                double x = 1 + (T - *f1) / (*f2 - *f1);
+                if (niceNumber(x, st)) best = x;
+            } else {
+                // sonst ganze Zahlen durchprobieren, die nächste zur alten gewinnt
+                for (int x = -20; x <= 1000; ++x) {
+                    if (best && std::abs(x - lit.val) >= std::abs(*best - lit.val)) {
+                        if (x > lit.val) break;
+                        continue;
+                    }
+                    auto v = f(x);
+                    if (v && std::abs(*v - T) <= 1e-9 * std::max(1.0, std::abs(T))) best = x;
+                }
+            }
+            if (!best || std::abs(*best - lit.val) < 1e-12) continue;
+            if (auto t = niceNumber(*best, st)) push(textWith(*t).trimmed(), right);
+        }
+    }
+    // Ergebnis-Seite so lassen, wie sie dasteht (mit Leerzeichen)
+    const QString rt = right;
+    auto add = [&](const QString &l) { push(l, rt); };
+
+    // 2) ein Rechenschritt dazu
+    const double d = T - V;
+    auto plus = [&] {
+        if (auto t = niceNumber(std::abs(d), st); t && std::abs(d) > 1e-12)
+            add(lt + sp + (d > 0 ? "+" : "-") + sp + *t);
+    };
+    if (plain) {
+        plus();
+        if (auto t = niceNumber(T, st)) add(*t); // 3=4 -> 4=4
+    } else {
+        // das Ergebnis richtig: 3+1=5 -> 3+1=4
+        QString val = L->exact ? formatNumber(L->r, st) : formatApprox(V, st);
+        push(lt, (rt.startsWith(' ') ? " " : "") + val);
+        plus();
+    }
+    if (std::abs(V) > 1e-12) {
+        double k = T / V;
+        if (k > 1 && std::abs(k - std::round(k)) < 1e-9)
+            add(factor(lt) + sp + mul + sp + QString::number(std::llround(k)));
+        double q = V / T;
+        if (std::abs(T) > 1e-12 && q > 1 && std::abs(q - std::round(q)) < 1e-9)
+            add(factor(lt) + sp + ":" + sp + QString::number(std::llround(q)));
+    }
+    // Hochzahl: 2=1 -> 2^0=1, 3=9 -> 3^2=9
+    if (std::abs(V) > 1e-12 && std::abs(std::abs(V) - 1) > 1e-12) {
+        for (int k = 0; k <= 12; ++k) {
+            if (k == 1) continue;
+            double p = std::pow(V, k);
+            if (std::abs(p - T) <= 1e-9 * std::max(1.0, std::abs(T))) {
+                add(base(lt) + "^(" + QString::number(k) + ")");
+                break;
+            }
+        }
+    }
+    // Wurzel: 9=3 -> √(9)=3, 8=2 -> √[3](8)=2
+    if (V > 0 && T > 0) {
+        for (int n = 2; n <= 5; ++n) {
+            if (std::abs(std::pow(T, n) - V) <= 1e-9 * std::max(1.0, V)) {
+                QString root = QString(QChar(0x221A)) + (n == 2 ? "" : "[" + QString::number(n) + "]");
+                add(root + "(" + lt + ")");
+                break;
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace math

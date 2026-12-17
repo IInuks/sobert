@@ -601,6 +601,21 @@ void Editor::keyPressEvent(QKeyEvent *e) {
         update();
         return;
     }
+    bool ctrlArrow = ctrl && !(e->modifiers() & (Qt::AltModifier | Qt::ShiftModifier)) &&
+                     (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down);
+    if (ctrlArrow && mode_ == Insert && pickRow < 0) {
+        auto fx = fixes();
+        if (!fx.empty()) {
+            int n = int(fx.size());
+            int i = (fixIndex() + (e->key() == Qt::Key_Down ? 1 : -1) + n) % n;
+            fixIdx = i;
+            fixRow = row;
+            fixLine = lines[row];
+            message(QString("Vorschlag %1/%2:  %3   · Tab übernimmt").arg(i + 1).arg(n).arg(fx[i]));
+            update();
+            return;
+        }
+    }
     if (mode_ != Command && mode_ != Search && keySelection(e)) {
         pickRow = -1;
         dropEmptyMark();
@@ -907,6 +922,13 @@ void Editor::keyInsert(QKeyEvent *e) {
             modify();
             lines[row].replace(tv->first, col - tv->first, tv->second);
             col = tv->first + tv->second.size();
+        } else if (QString fx = currentFix(); !fx.isEmpty()) {
+            // falsche Gleichung durch die gezeigte richtige Variante ersetzen
+            modify();
+            lines[row] = fx;
+            col = lines[row].size();
+            fixRow = -1;
+            message("Korrektur übernommen");
         } else if (fracOffer()) {
             acceptFrac();
         } else if (auto end = layout::structureEnd(lines[row], col, lopts())) {
@@ -1398,6 +1420,43 @@ QString Editor::ghost() const {
     return live.isEmpty() ? inlineEnterSuggestion() : live;
 }
 
+// Falsche Gleichung, Cursor am Zeilenende: Varianten, die stimmen (erste = mit der
+// Rechnung, die schon dasteht). Nur die letzte Seite zählt als Ergebnis.
+std::vector<QString> Editor::fixes() const {
+    if (mode_ != Insert || !cfg.fixSuggest || pickRow >= 0) return {};
+    const QString &line = lines[row];
+    if (col != line.size() || !line.contains('=') || line.contains('|') || line.contains('@') ||
+        isComment(line) || layout::hasResultMark(line))
+        return {};
+    math::Defs d = defsBefore(row);
+    QString key = QString::number(row) + '\n' + line;
+    for (auto &[k, v] : d) key += '\n' + k + (v.exact ? math::formatNumber(v.r, {}) : QString::number(v.d, 'g', 17));
+    if (key == fixKey) return fixList;
+    fixKey = key;
+    fixList.clear();
+    QStringList sides = line.split('=');
+    QStringList check = sides;
+    if (math::definition(line, d)) check.removeFirst(); // "a=5": keine Gleichung zum Prüfen
+    if (check.size() < 2 || !math::equationError(check, d)) return fixList;
+    int n = int(sides.size());
+    const QString left = sides[n - 2], right = sides[n - 1];
+    if (!math::equationError({left, right}, d)) return fixList; // falsch ist etwas weiter vorne
+    QString prefix = n > 2 ? QStringList(sides.mid(0, n - 2)).join('=') + "=" : QString();
+    for (const QString &c : math::corrections(left, right, d)) fixList.push_back(prefix + c);
+    return fixList;
+}
+
+int Editor::fixIndex() const {
+    auto fx = fixes();
+    if (fx.empty() || fixRow != row || fixLine != lines[row]) return 0;
+    return std::clamp(fixIdx, 0, int(fx.size()) - 1);
+}
+
+QString Editor::currentFix() const {
+    auto fx = fixes();
+    return fx.empty() ? QString() : fx[fixIndex()];
+}
+
 QString Editor::findEquation(int r, const QString &beforePipe) const {
     if (beforePipe.contains('=')) return beforePipe.trimmed();
     for (int i = r - 1; i >= 0; --i) {
@@ -1790,6 +1849,26 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
         f.setPointSizeF(fnt.pointSizeF() * 0.8);
         p.setFont(f);
         p.drawText(QPointF(x + 5, base), "→ " + tv->second + "  (Tab)");
+    } else if (QString fx = currentFix(); !fx.isEmpty()) {
+        // richtige Variante der falschen Gleichung, gesetzt wie Mathe
+        QFont f = fnt;
+        f.setPointSizeF(fnt.pointSizeF() * 0.85);
+        p.setFont(f);
+        QFontMetricsF fm(f);
+        QString arrow = "   → ";
+        p.drawText(QPointF(x, base), arrow);
+        double cx = x + fm.horizontalAdvance(arrow);
+        layout::BoxP b = layout::layoutLine(fx, f, lopts());
+        p.setPen(gc);
+        b->draw(p, cx, base);
+        cx += b->w;
+        QFont h = fnt;
+        h.setPointSizeF(fnt.pointSizeF() * 0.7);
+        p.setFont(h);
+        p.setPen(gc);
+        int n = int(fixes().size());
+        QString hint = n > 1 ? QString("   Tab · Strg+↑↓ %1/%2").arg(fixIndex() + 1).arg(n) : QString("   Tab");
+        p.drawText(QPointF(cx, base), hint);
     } else if (fracOffer()) {
         QFont f = fnt;
         f.setPointSizeF(fnt.pointSizeF() * 0.75);

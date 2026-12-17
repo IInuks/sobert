@@ -126,4 +126,9 @@ std::optional<QString> transform(const QString &equation, const QString &op,
 // als gleich, wenn sie richtig gerundet sind. Fehler -> Beschreibung "1+1 (= 2) ≠ 3".
 std::optional<QString> equationError(const QStringList &sides, const Defs &defs);
 
+// Falsche Gleichung "left=right": Vorschläge, wie sie richtig wäre (ganze neue
+// "links=rechts"-Texte). Zuerst mit der Rechnung, die schon dasteht (eine Zahl anders:
+// 2^3=16 -> 2^4=16), dann andere Wege (3=4 -> 3+1=4, 4=4, 2=1 -> 2^0=1).
+std::vector<QString> corrections(const QString &left, const QString &right, const Defs &defs);
+
 } // namespace math

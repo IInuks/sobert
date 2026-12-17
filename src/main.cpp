@@ -98,6 +98,7 @@ static QString keysHtml() {
         {"Leertaste", "in Bruch oder Hochzahl: dahinter springen (sonst Leerzeichen)"},
         {"Alt+↑  Alt+↓", "Ergebnis einer anderen Zeile grau vorschlagen (↑ = darüber), nochmal drücken = nächstes, Tab fügt ein, Esc bricht ab"},
         {"↑  ↓", "im Bruch: zwischen Zähler und Nenner wechseln (sonst Zeile hoch/runter)"},
+        {"Strg+↑  Strg+↓", "falsche Gleichung (3=4): andere richtige Varianten zeigen (3+1=4, 4=4 …), Tab ersetzt die Zeile"},
         {"←  →", "über versteckte Klammern hinweg bewegen"},
         {"Esc", "Vorschlag ignorieren und Normalmodus"},
         {"Enter", "neue Zeile / Umformung / Abschreiben"},
@@ -179,7 +180,8 @@ werden ungerundet weitergegeben.</p>
 <p><code>a+b=7 | -b</code> und <b>Enter</b> → die nächste Zeile schlägt <code>a=7-b</code> vor, <b>Tab</b> übernimmt.<br>
 Die Umformung kann auch allein in der Zeile unter der Gleichung stehen: <code>| ·2</code></p>
 <p>Erlaubt: <code>| +x</code> <code>| -3</code> <code>| ·2</code> <code>| :4</code> <code>| /(a+b)</code>
-<code>| ^2</code> <code>| ²</code> <code>| √</code> <code>| ∛</code> <code>| √[n]</code></p>
+<code>| ^2</code> <code>| ²</code> <code>| √</code> <code>| ∛</code> <code>| √[n]</code>
+(auch <code>| √()</code> aus dem Zeichenmenü oder <code>| sqrt</code>)</p>
 <p>Unbekannte in der Hochzahl: <code>5000·1.03^n=8000 | :5000</code> → <code>1.03^(n)=1.6</code>, dann
 <code>| log</code> (oder <code>| ln</code>) → <code>n·log(1.03)=log(1.6)</code>, dann <code>| :log(1.03)</code>.</p>
 <p>Quadrieren: <code>√(x+7)=x+1 | ^2</code> → <code>x+7=x^2+2x+1</code>. Logarithmieren löst mit den
@@ -201,6 +203,10 @@ roter Punkt mit „!“. Steht der Cursor in der Zeile, erklärt die Statuszeile
 Geprüft werden nur Seiten, die sich ausrechnen lassen. Gerundete Zahlen wie <code>√2=1.4142</code> zählen als richtig.
 Wie viele Nachkommastellen Ergebnisse haben, stellst du in den Einstellungen (Strg+,) ein oder mit <code>:stellen 6</code>.
 In der Zeile, die du gerade tippst, wird erst geprüft, wenn du sie verlässt.</p>
+<p>Steht der Cursor am Ende einer falschen Gleichung, steht grau daneben, wie sie richtig wäre. Zuerst mit
+der Rechnung, die schon dasteht (<code>2^3=16</code> → <code>2^4=16</code>), ohne Rechnung mit einem Schritt dazu
+(<code>3=4</code> → <code>3+1=4</code>). <b>Strg+↑↓</b> zeigt andere Möglichkeiten (<code>4=4</code>,
+<code>2=1</code> → <code>2^0=1</code> …), <b>Tab</b> ersetzt die Zeile. Ausschalten in den Einstellungen.</p>
 
 <h3>Brüche</h3>
 <p><b>Strg+B</b> setzt einen leeren Bruch ein. Du schreibst den Zähler, mit <b>↓</b> geht es in den Nenner,
@@ -330,6 +336,8 @@ public:
         add(lay, "^ öffnet eine Hochzahl zum Reinschreiben   (2^3 Leertaste +4 → 2³+4)", &Editor::Settings::expMode, c);
         add(lay, "Leertaste springt aus Bruch und Hochzahl heraus", &Editor::Settings::spaceExit, c);
         add(lay, "Im Einfügemodus starten   (geöffnete Datei: neue Zeile am Ende)", &Editor::Settings::startInsert, c);
+        add(lay, "Falsche Gleichung: richtige Variante vorschlagen   (3=4 → 3+1=4, Strg+↑↓ blättert)",
+            &Editor::Settings::fixSuggest, c);
         add(lay, "Alt+↑↓ bietet nur doppelt unterstrichene Ergebnisse an   (aus = alle Ergebnisse)",
             &Editor::Settings::jumpMarked, c);
         auto *dec = new ChoiceLabel(this);
@@ -400,6 +408,7 @@ public:
         q.setValue("expMode", s.expMode);
         q.setValue("spaceExit", s.spaceExit);
         q.setValue("jumpMarked", s.jumpMarked);
+        q.setValue("fixSuggest", s.fixSuggest);
         q.setValue("startInsert", s.startInsert);
         q.setValue("theme", s.theme);
         q.setValue("decimals", s.decimals);
@@ -418,6 +427,7 @@ public:
         s.expMode = q.value("expMode", s.expMode).toBool();
         s.spaceExit = q.value("spaceExit", s.spaceExit).toBool();
         s.jumpMarked = q.value("jumpMarked", s.jumpMarked).toBool();
+        s.fixSuggest = q.value("fixSuggest", s.fixSuggest).toBool();
         s.startInsert = q.value("startInsert", s.startInsert).toBool();
         s.theme = themeByName(q.value("theme", s.theme).toString()).name;
         s.decimals = std::clamp(q.value("decimals", s.decimals).toInt(), 0, 12);
