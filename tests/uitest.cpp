@@ -53,6 +53,13 @@ int main(int argc, char **argv) {
     check(e, "1+1=2 = Tab ohne Enter", "1+1=2 = 2=2");
     reset(e); keys(e, "ilog(2)+x+x="); key(e, Qt::Key_Tab);
     check(e, "log mit Unbekannter = Tab", "log(2)+x+x=log(2)+2x");
+    reset(e); e.setText("g=5200*b^(3)="); key(e, Qt::Key_Escape); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "Name-Seite nicht nochmal: g=5200*b^(3)= Tab", "g=5200*b^(3)=5200b^3");
+    reset(e); keys(e, "i2+3=b="); key(e, Qt::Key_Tab);
+    check(e, "Name-Seite nicht nochmal: 2+3=b= Tab", "2+3=b=5");
+    reset(e); e.setText(QString::fromUtf8("∛((15)/(13))=a=1.0489=a\ng=5200*a^(3)=")); key(e, Qt::Key_Escape);
+    keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "a aus Zeile mit Name in der Mitte", QString::fromUtf8("∛((15)/(13))=a=1.0489=a\ng=5200*a^(3)=6000"));
     reset(e); keys(e, "ilog(2)=0.301="); key(e, Qt::Key_Tab);
     check(e, "log-Kette = Tab", "log(2)=0.301=0.301=0.301");
     reset(e); keys(e, "i1+1=2 ="); key(e, Qt::Key_Tab); keys(e, " ="); key(e, Qt::Key_Tab);

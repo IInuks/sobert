@@ -1631,6 +1631,15 @@ QString Editor::inlineEnterSuggestion() const {
     sug = sug.trimmed();
     if (sug.startsWith('=')) sug = sug.mid(1).trimmed();     // Rechnung: "= 12+3a"
     else if (msg != "Tab übernimmt die zusammengefasste Gleichung") return {}; // nur abschreiben: nichts
+    else {
+        // Seiten, die nur ein Name sind ("g=5200a^3", "1.0489=a"), nicht noch einmal
+        // hinschreiben: nur der Wert ("g=5200*a^(3)=" -> "5200a^3")
+        static const QRegularExpression bareName("^&?[A-Za-z][A-Za-z0-9]*&?$");
+        QStringList sides = sug.split('='), keep;
+        for (const QString &x : sides)
+            if (!bareName.match(x.trimmed()).hasMatch()) keep << x.trimmed();
+        if (sides.size() >= 2 && keep.size() == 1) sug = keep.first();
+    }
     if (sug.isEmpty()) return {};
     bool spaceBeforeEq = t.size() >= 2 && t[t.size() - 2].isSpace();
     bool needSpace = (math::detectStyle(t).spaced || spaceBeforeEq) && !line.back().isSpace();
