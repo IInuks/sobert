@@ -279,6 +279,13 @@ int main() {
     sim("5 < 2+21+1+3", "5 < 27");
     sim("(1)/(2)+(1)/(4)>x+x", "0.75>2x");
     sim("2a+3a<=10", "5a≤10");
+    // Teile, die keine Polynome sind (log, √, π), werden mitgenommen
+    sim("log(2)+x+x", "log(2)+2x");
+    sim("2log(x)+3log(x)", "5log(x)");
+    sim("log(100)+x+x", "2+2x");
+    sim("x=(log(24))/(log(2))-(log(3))/(log(2))", "x=3");
+    sim("log(2)=0.301", "0.301=0.301");
+    sim("π+x+x", "π+2x");
     // Wurzel ziehen mit |
     tr("x^2=9", "√", "x=3");
     tr("x^2=9", "√()", "x=3");

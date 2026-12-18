@@ -994,6 +994,8 @@ bool isGlobalDefinition(const QString &line) {
     return eq > 0 && line.left(eq).contains('&');
 }
 
+static std::optional<QString> simplifyAtoms(const NodeP &n, const Style &st);
+
 std::optional<QString> simplify(const QString &text) {
     // Wörter (3+ Buchstaben am Stück) sind Text, keine Rechnung
     if (looksLikeText(text)) return std::nullopt;
@@ -1014,10 +1016,15 @@ std::optional<QString> simplify(const QString &text) {
     QString out;
     for (int k = 0; k < sides.size(); ++k) {
         if (sides[k].trimmed().isEmpty()) return std::nullopt;
-        auto p = toPoly(parse(sides[k]), {});
-        if (!p) return std::nullopt;
+        NodeP sn = parse(sides[k]);
+        if (!sn) return std::nullopt;
+        QString side;
+        if (auto p = toPoly(sn, {})) side = format(*p, st);
+        else if (auto v = evaluate(sides[k], {}, st)) side = *v; // log(2) -> 0.301 (keine Unbekannte)
+        else if (auto a = simplifyAtoms(sn, st)) side = *a;      // log(2)+x+x -> log(2)+2x
+        else return std::nullopt;
         if (k > 0) out += st.spaced ? " " + rels[k - 1] + " " : rels[k - 1];
-        out += format(*p, st);
+        out += side;
     }
     return out;
 }
@@ -1164,6 +1171,36 @@ static Poly reduceAtoms(const Poly &p, Atoms &atoms, const Style &st) {
         out = add(out, mul(acc, mono));
     }
     return out;
+}
+
+// Seite mit Teilen, die keine Polynome sind (log(2), √x, 1.03^n): diese als Platzhalter
+// mitnehmen und den Rest zusammenfassen: log(2)+x+x -> log(2)+2x, 2log(x)+3log(x) -> 5log(x)
+// Funktionen ohne Unbekannte mit ganzer Zahl als Wert ausrechnen: log(100) -> 2
+static NodeP foldIntFuncs(const NodeP &n) {
+    if (!n) return n;
+    if (n->kind == Node::Func) {
+        if (auto v = toDouble(n, {}); v && std::abs(*v) < 1e15 && std::abs(*v - std::round(*v)) < 1e-12)
+            return mkNum(Rational((long long)std::llround(*v)));
+        return n;
+    }
+    if (!n->a && !n->b) return n;
+    auto c = std::make_shared<Node>(*n);
+    c->a = foldIntFuncs(n->a);
+    c->b = foldIntFuncs(n->b);
+    return c;
+}
+
+static std::optional<QString> simplifyAtoms(const NodeP &n, const Style &st) {
+    try {
+        Atoms atoms;
+        NodeP an = atomize(foldIntFuncs(n), atoms, st);
+        if (!an) return std::nullopt;
+        auto p = toPoly(an, {});
+        if (!p) return std::nullopt;
+        return restoreAtoms(format(reduceAtoms(*p, atoms, st), st), atoms);
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
 }
 
 // Logarithmus einer Seite mit den Log-Regeln: log(3·2^x) -> log(3)+x·log(2), log(100) -> 2

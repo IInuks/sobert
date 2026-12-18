@@ -51,6 +51,10 @@ int main(int argc, char **argv) {
     check(e, "1+1= Enter", "1+1=\n= 2");
     reset(e); keys(e, "i1+1=2 ="); key(e, Qt::Key_Tab);
     check(e, "1+1=2 = Tab ohne Enter", "1+1=2 = 2=2");
+    reset(e); keys(e, "ilog(2)+x+x="); key(e, Qt::Key_Tab);
+    check(e, "log mit Unbekannter = Tab", "log(2)+x+x=log(2)+2x");
+    reset(e); keys(e, "ilog(2)=0.301="); key(e, Qt::Key_Tab);
+    check(e, "log-Kette = Tab", "log(2)=0.301=0.301=0.301");
     reset(e); keys(e, "i2a+3a+b=7="); key(e, Qt::Key_Tab);
     check(e, "Gleichung = Tab ohne Enter", "2a+3a+b=7=5a+b=7");
     reset(e); keys(e, "i3*4+2a+a ="); key(e, Qt::Key_Tab);
