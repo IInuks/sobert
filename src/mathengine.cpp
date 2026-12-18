@@ -963,12 +963,22 @@ std::optional<std::pair<QString, Value>> definition(const QString &lineIn, const
     if (parts.size() < 2) return std::nullopt;
     QString name = parts[0].trimmed();
     name.remove('&').remove(' '); // "&a = 5" / "a& = 5": globale Variable a
-    if (!validName(name)) return std::nullopt;
+    if (!validName(name)) {
+        // Name weiter hinten: "∛(15/13)=a=1.0489" definiert a. Nur ein noch nicht
+        // definierter Name, sonst ist "3=a" eine Gleichung zum Prüfen.
+        name.clear();
+        for (int k = 1; k < parts.size() && name.isEmpty(); ++k) {
+            QString t = parts[k].trimmed();
+            if (validName(t) && !defs.count(t)) name = t;
+        }
+        if (name.isEmpty()) return std::nullopt;
+    }
     // die erste Seite, die sich ausrechnen lässt, ist die genaueste: "w=2π50=314.1593"
     // speichert 100π und nicht die gerundete 314.1593
-    for (int k = 1; k < parts.size(); ++k) {
+    for (int k = 0; k < parts.size(); ++k) {
         QString side = parts[k].trimmed();
         if (side.isEmpty()) continue;
+        if (QString(side).remove('&').remove(' ') == name) continue;
         NodeP n = parse(side);
         if (!n) continue;
         Value v;

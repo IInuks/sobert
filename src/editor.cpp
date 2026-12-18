@@ -1255,6 +1255,13 @@ static void keepGlobals(math::Defs &d, const std::set<QString> &global) {
     for (auto it = d.begin(); it != d.end();) it = global.count(it->first) ? std::next(it) : d.erase(it);
 }
 
+// Seiten einer Definition, die nur der Name sind ("a=5", "∛(15/13)=a=1.0489=a"), sind
+// keine Werte zum Vergleichen
+static void dropName(QStringList &sides, const QString &name) {
+    for (int k = int(sides.size()) - 1; k >= 0; --k)
+        if (QString(sides[k]).remove('&').remove(' ') == name) sides.removeAt(k);
+}
+
 math::Defs Editor::defsBefore(int r, int depth) const {
     math::Defs d;
     std::set<QString> global;
@@ -1287,7 +1294,8 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
         if (eq.contains('=') && !typing) {
             QStringList sides = eq.split('=');
             // "a=5": Definition, die linke Seite ist kein Wert zum Vergleichen
-            if (sides.size() >= 2 && math::definition(eq, d)) sides.removeFirst();
+            if (sides.size() >= 2)
+                if (auto def = math::definition(eq, d)) dropName(sides, def->first);
             if (auto err = math::equationError(sides, d)) out[i] = *err;
         }
         if (auto def = math::definition(line, d)) {
@@ -1466,7 +1474,7 @@ std::vector<QString> Editor::fixes() const {
     fixList.clear();
     QStringList sides = line.split('=');
     QStringList check = sides;
-    if (math::definition(line, d)) check.removeFirst(); // "a=5": keine Gleichung zum Prüfen
+    if (auto def = math::definition(line, d)) dropName(check, def->first); // "a=5": nichts zu prüfen
     if (check.size() < 2 || !math::equationError(check, d)) return fixList;
     int n = int(sides.size());
     const QString left = sides[n - 2], right = sides[n - 1];

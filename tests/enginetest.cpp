@@ -131,6 +131,11 @@ int main() {
     def("2x=4", "<keins>");
     def(":xl=4", "<keins>");
     def("sin=4", "<keins>");
+    def("∛((15)/(13))=b=1.0489=b", "b=1.0489");
+    def("15/13=b", "b=15/13");
+    def("3=a", "<keins>");              // a schon definiert: Gleichung zum Prüfen
+    def("2x=b", "<keins>");             // kein Wert
+
     ev("1+1", "2");
     ev("3*4-2", "10");
     ev("2^10", "1024");
