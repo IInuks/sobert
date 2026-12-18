@@ -1277,6 +1277,40 @@ std::optional<QString> transform(const QString &equationIn, const QString &opTex
         return restoreAtoms(joinSides(out, rel), atoms); // log wächst: Zeichen bleibt
     }
 
+    // | 10^ (oder | e^, | exp): Logarithmus rückgängig machen. lg(a)=0.0207 -> a=10^(0.0207),
+    // 3lg(a)=0.06 -> a^(3)=10^(0.06); ln braucht e^, log/lg braucht 10^; 10^ wächst: Ungleichheitszeichen bleibt
+    {
+        QString o = op;
+        o.remove(' ');
+        while (o.endsWith("()")) o.chop(2);
+        const bool ten = o == "10^", eul = o.compare("e^", Qt::CaseInsensitive) == 0 ||
+                                           o.compare("exp", Qt::CaseInsensitive) == 0;
+        if (ten || eul) {
+            auto isLog = [&](const NodeP &n) {
+                return n && n->kind == Node::Func && (ten ? (n->func == "log" || n->func == "lg") : n->func == "ln");
+            };
+            auto wrap = [&](const NodeP &n) {
+                QString t = nodeText(n, st);
+                bool plain = n->kind == Node::Var || n->kind == Node::Num || n->kind == Node::Func;
+                return plain && !t.startsWith('-') ? t : "(" + t + ")";
+            };
+            QStringList out;
+            for (const QString &side : sides) {
+                QString perr;
+                NodeP sn = parse(side, &perr);
+                if (!sn) return fail("Gleichung: " + perr);
+                if (isLog(sn)) { out << nodeText(sn->a, st); continue; }                // lg(a) -> a
+                if (sn->kind == Node::Mul && isLog(sn->b) && toPoly(sn->a, {})) {        // 3lg(a) -> a^(3)
+                    out << wrap(sn->b->a) + "^(" + nodeText(sn->a, st) + ")";
+                    continue;
+                }
+                // e ist sonst eine Variable: exp(2) lässt sich ausrechnen, e^(2) nicht
+                out << (ten ? "10^(" + side.trimmed() + ")" : "exp(" + side.trimmed() + ")");
+            }
+            return joinSides(out, rel);
+        }
+    }
+
     // "| √()" aus dem Zeichenmenü, "| sqrt", "| wurzel": Quadratwurzel
     for (const char *w : {"sqrt", "wurzel", "root"})
         if (op.startsWith(w, Qt::CaseInsensitive)) op = QString(SQRT) + op.mid(int(strlen(w)));

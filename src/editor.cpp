@@ -1552,6 +1552,17 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
         auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
         if (hasRelation(body)) {
             body = expandRefs(body, r);
+            // schon einmal zusammengefasst ("1+1=2 = 2=2"): nur den letzten Schritt nehmen,
+            // sonst wird die ganze Kette bei jedem = noch einmal angehängt
+            if (cfg.simplify) {
+                for (int i = 0; i < body.size(); ++i) {
+                    if (body[i] != '=') continue;
+                    QString head = body.left(i).trimmed(), tail = body.mid(i + 1).trimmed();
+                    if (head.isEmpty() || tail.isEmpty() || !hasRelation(head) || !hasRelation(tail)) continue;
+                    auto hs = math::simplify(head);
+                    if (hs && bare(*hs) == bare(tail)) { body = tail; break; }
+                }
+            }
             auto simp = cfg.simplify ? math::simplify(body) : std::nullopt;
             suggestion = simp ? *simp : body;
             msg = simp && bare(*simp) != bare(body) ? "Tab übernimmt die zusammengefasste Gleichung"

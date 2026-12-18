@@ -194,6 +194,8 @@ negative Zahl dreht das Zeichen um (auch <code>| :ln(0.5)</code>, weil ln(0.5) n
 <p>Quadrieren: <code>√(x+7)=x+1 | ^2</code> → <code>x+7=x^2+2x+1</code>. Logarithmieren löst mit den
 Log-Regeln auf: <code>3·2^x=24 | log</code> → <code>log(3)+x·log(2)=log(24)</code>, <code>log(100)</code> wird <code>2</code>.
 Beides ist keine Äquivalenzumformung: am Ende die Probe machen.</p>
+<p>Logarithmus rückgängig: <code>lg(a)=0.0207 | 10^</code> → <code>a=10^(0.0207)</code>,
+<code>3lg(a)=0.06 | 10^</code> → <code>a^(3)=10^(0.06)</code>; bei ln: <code>| e^</code> (oder <code>| exp</code>).</p>
 
 <h3>Zusammenfassen mit = Enter</h3>
 <p>Gleichung: <code>1+4+6=11 =</code> und <b>Enter</b> → nächste Zeile schlägt <code>11=11</code> vor.
