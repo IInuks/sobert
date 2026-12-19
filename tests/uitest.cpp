@@ -1,5 +1,6 @@
 // Tastatur-Test des Vim-Editors (offscreen) + Screenshot
 #include "../src/editor.h"
+#include "../src/mathlayout.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QTest>
@@ -441,6 +442,12 @@ int main(int argc, char **argv) {
     keys(e, "Go"); key(e, Qt::Key_B, Qt::ControlModifier); keys(e, "1"); key(e, Qt::Key_Down); keys(e, "x+1");
     QApplication::processEvents();
     e.grab().save("build/screenshot.png");
+    // Bruchstrich statt () auch mit Hochzahl/Wurzel/Bruch direkt am /
+    for (const char *l : {"(a)^2/(b)", "(a)/(b)^2", "(1)/(2)/(3)", "√(2)/(3)", "(1)/(2)^3"}) {
+        bool ok = layout::fracJump(QString::fromUtf8(l), 1, true, {}).has_value();
+        if (!ok) ++fails;
+        printf("%s Bruch %s\n", ok ? "ok  " : "FAIL", l);
+    }
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;
 }

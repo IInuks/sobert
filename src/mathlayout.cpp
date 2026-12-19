@@ -151,8 +151,20 @@ struct Builder {
         return n->kind == LNode::Group && n->text == "(" && !n->close.isNull();
     }
 
-    bool fracOperand(const LP &n) const {
-        if (!opt.allSlashFrac) return isParenGroup(n);
+    // Seite eines (a)/(b)-Bruchs: die Klammer muss direkt am / stehen, auch wenn
+    // daraus schon eine Hochzahl, Wurzel oder ein Bruch geworden ist:
+    // (a)^2/(b), (a)/(b)^2, √(2)/(3), (1)/(2)/(3)
+    bool parenSide(const LP &n, bool left) const {
+        if (isParenGroup(n)) return true;
+        if (n->kind != LNode::Frac && n->kind != LNode::Sup && n->kind != LNode::Root) return false;
+        if (n->s0 < 0 || n->s1 <= n->s0 || n->s1 > s.size()) return false;
+        if (left && n->kind == LNode::Sup && isParenGroup(n->a)) return true; // (a)^2/(b)
+        if (left || n->kind == LNode::Root) return s[n->s1 - 1] == ')';
+        return s[n->s0] == '(';
+    }
+
+    bool fracOperand(const LP &n, bool left) const {
+        if (!opt.allSlashFrac) return parenSide(n, left);
         if (!isAtom(n)) return false;
         if (n->kind == LNode::Text && n->tok == LNode::Word && n->text.size() > 2) return false;
         return true;
@@ -204,7 +216,7 @@ struct Builder {
             while (l >= 0 && v[l]->kind == LNode::Space) --l;
             size_t r = k + 1;
             while (r < v.size() && v[r]->kind == LNode::Space) ++r;
-            if (l < 0 || r >= v.size() || !fracOperand(v[l]) || !fracOperand(v[r])) continue;
+            if (l < 0 || r >= v.size() || !fracOperand(v[l], true) || !fracOperand(v[r], false)) continue;
             LP f = node(LNode::Frac, v[l]->s0, v[r]->s1);
             f->a = strip(v[l]);
             f->b = strip(v[r]);
