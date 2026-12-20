@@ -67,6 +67,7 @@ public:
     std::function<void()> onCharMenu;
     std::function<void()> onSettings;
     std::function<void()> onStart;
+    std::function<void(const QString &dir)> onWorkspace;  // :ordner [pfad]
 
 signals:
     void modifiedChanged(bool);

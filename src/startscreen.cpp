@@ -114,6 +114,19 @@ void StartScreen::removeRecent(const QString &path) {
     QSettings().setValue("recent", l);
 }
 
+// ---------- Arbeitsordner (wie in VS Code) ----------
+
+QString StartScreen::workspace() {
+    QString d = QSettings().value("workspace").toString();
+    return !d.isEmpty() && QFileInfo(d).isDir() ? d : QString();
+}
+
+void StartScreen::setWorkspace(const QString &dir) {
+    QString d = dir.isEmpty() ? QString() : QDir(dir).absolutePath();
+    QSettings().setValue("workspace", d);
+    if (!d.isEmpty()) QSettings().setValue("browseDir", d);
+}
+
 // ---------- Aufbau ----------
 
 StartScreen::StartScreen(QWidget *parent) : QWidget(parent) {
@@ -134,7 +147,8 @@ StartScreen::StartScreen(QWidget *parent) : QWidget(parent) {
     auto *btns = new QHBoxLayout;
     newBtn = new QPushButton("＋  Neues Dokument   (n)", this);
     openBtn = new QPushButton("Öffnen …   (o)", this);
-    for (auto *b : {newBtn, openBtn}) {
+    dirBtn = new QPushButton(this);
+    for (auto *b : {newBtn, openBtn, dirBtn}) {
         b->setCursor(Qt::PointingHandCursor);
         b->setFocusPolicy(Qt::NoFocus);
         btns->addWidget(b);
@@ -145,6 +159,7 @@ StartScreen::StartScreen(QWidget *parent) : QWidget(parent) {
     outer->addSpacing(10);
     connect(newBtn, &QPushButton::clicked, this, [this] { if (onNew) onNew(); });
     connect(openBtn, &QPushButton::clicked, this, [this] { if (onOpenDialog) onOpenDialog(); });
+    connect(dirBtn, &QPushButton::clicked, this, [this] { if (onChooseDir) onChooseDir(); });
 
     auto *cols = new QHBoxLayout;
     cols->setSpacing(28);
@@ -171,7 +186,8 @@ StartScreen::StartScreen(QWidget *parent) : QWidget(parent) {
     outer->addLayout(cols, 1);
 
     hint = new QLabel("j k / ↑ ↓ wählen · Enter öffnen · Tab / ← → Spalte · Backspace Ordner hoch · "
-                      "1–9 zuletzt bearbeitete · n neu · o öffnen · Entf aus Liste · q beenden", this);
+                      "1–9 zuletzt bearbeitete · n neu · o öffnen · f Arbeitsordner · w Arbeitsordner = dieser Ordner · "
+                      "Entf aus Liste · q beenden", this);
     hint->setWordWrap(true);
     outer->addWidget(hint);
 }
@@ -188,6 +204,7 @@ void StartScreen::setTheme(const Theme &t) {
                                   "font-weight:bold;} QPushButton:hover{background:%3;}")
                               .arg(t.accent.name(), t.light ? "#ffffff" : t.bg.name(), t.accent.lighter(115).name()));
     openBtn->setStyleSheet(btn);
+    dirBtn->setStyleSheet(btn);
     title->setStyleSheet("color:" + t.fg.name() + ";");
     for (auto *l : {sub, hint}) l->setStyleSheet("color:" + t.hint.name() + ";");
     for (auto *l : {recentHead, filesHead}) l->setStyleSheet("color:" + t.gutterCur.name() + ";");
@@ -215,7 +232,11 @@ void StartScreen::refresh() {
         it->setData(DetailRole, "Neues Dokument mit n, gespeichert wird mit :w");
         it->setFlags(Qt::NoItemFlags);
     }
-    QString d = QSettings().value("browseDir").toString();
+    QString ws = workspace();
+    dirBtn->setText(ws.isEmpty() ? "Arbeitsordner wählen …   (f)" : "Arbeitsordner: " + homeShort(ws) + "   (f)");
+    sub->setText(ws.isEmpty() ? "Mathe-Notizblock – womit willst du weitermachen?"
+                              : "Mathe-Notizblock – neue Dateien landen in " + homeShort(ws));
+    QString d = ws.isEmpty() ? QSettings().value("browseDir").toString() : ws;
     if (d.isEmpty() || !QFileInfo(d).isDir()) {
         QStringList r = recentFiles();
         d = r.isEmpty() ? QDir::homePath() : QFileInfo(r.first()).absolutePath();
@@ -227,7 +248,7 @@ void StartScreen::refresh() {
 void StartScreen::setDir(const QString &d) {
     dir = QDir(d).absolutePath();
     QSettings().setValue("browseDir", dir);
-    filesHead->setText("Dateien   " + homeShort(dir));
+    filesHead->setText((dir == workspace() ? "Arbeitsordner   " : "Dateien   ") + homeShort(dir));
     fillFiles();
 }
 
@@ -313,6 +334,12 @@ bool StartScreen::eventFilter(QObject *o, QEvent *e) {
     case Qt::Key_N: if (onNew) onNew(); return true;
     case Qt::Key_O: if (onOpenDialog) onOpenDialog(); return true;
     case Qt::Key_Q: if (onQuit) onQuit(); return true;
+    case Qt::Key_F: if (onChooseDir) onChooseDir(); return true;
+    case Qt::Key_W:  // gerade angezeigten Ordner zum Arbeitsordner machen
+        setWorkspace(dir);
+        refresh();
+        files->setFocus();
+        return true;
     case Qt::Key_Escape: if (onNew) onNew(); return true;
     case Qt::Key_AsciiTilde:
         setDir(QDir::homePath());

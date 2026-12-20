@@ -1189,6 +1189,7 @@ void Editor::runCommand(const QString &raw) {
         message(QString("Nachkommastellen: %1   (:stellen 6 stellt um, 0–12)").arg(cfg.decimals));
     }
     else if (cmd == "start" || cmd == "startseite") { if (onStart) onStart(); }
+    else if (cmd == "ordner" || cmd == "cd") { if (onWorkspace) onWorkspace(arg); }
     else if (cmd == "bruch") insertFraction();
     else if (cmd == "thema" || cmd == "theme") {
         Settings s = cfg;

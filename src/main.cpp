@@ -15,6 +15,8 @@
 #include <QScrollBar>
 #include <QFile>
 #include <QFileDialog>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QMainWindow>
@@ -119,6 +121,8 @@ static QString commandsHtml() {
         {":e datei.txt", "Datei öffnen (:e ohne Namen = Dialog)"},
         {":neu", "neues leeres Dokument"},
         {":start", "zurück zur Startseite (zuletzt bearbeitete Dateien, Ordner)"},
+        {":ordner  :ordner ~/mathe", "Arbeitsordner wählen (Dialog / Pfad) – neue Dateien und :w name / :e name landen dort"},
+        {":ordner -", "Arbeitsordner wieder abwählen"},
         {":12", "zu Zeile 12 springen"},
         {":@3  :@-1", "Ergebnis von Zeile 3 / der Zeile darüber als Zahl einfügen"},
         {":vars", "alle definierten Variablen zeigen"},
@@ -482,10 +486,13 @@ public:
         start->onNew = [this] { if (maybeSave()) newDoc(true); };
         start->onOpenDialog = [this] { if (maybeSave()) open({}, true); };
         start->onQuit = [this] { close(); };
+        start->onChooseDir = [this] { chooseWorkspace({}); };
 
         auto *file = menuBar()->addMenu("&Datei");
         file->addAction("&Neu   (:neu)", QKeySequence::New, this, [this] { newDoc(false); });
         file->addAction("Ö&ffnen…   (:e)", QKeySequence::Open, this, [this] { open({}, false); });
+        file->addAction("&Arbeitsordner wählen…   (:ordner)", QKeySequence("Ctrl+Shift+O"), this,
+                        [this] { chooseWorkspace({}); });
         file->addAction("S&tartseite   (:start)", QKeySequence("Ctrl+Shift+H"), this, [this] { showStart(); });
         file->addAction("&Speichern   (:w)", QKeySequence::Save, this, [this] { save({}); });
         file->addAction("Speichern &unter…", QKeySequence::SaveAs, this, [this] { saveAs(); });
@@ -536,6 +543,7 @@ public:
         ed->onCharMenu = [this] { charMenu(); };
         ed->onSettings = [this] { settings(); };
         ed->onStart = [this] { showStart(); };
+        ed->onWorkspace = [this](const QString &d) { chooseWorkspace(d); };
         ed->setSettings(SettingsDialog::load());
         applyTheme();
         connect(ed, &Editor::settingsChanged, this, [this] {
@@ -554,7 +562,7 @@ public:
         }
         QString p = pathIn;
         if (p.isEmpty()) {
-            p = QFileDialog::getOpenFileName(this, "Öffnen", QFileInfo(path).absolutePath());
+            p = QFileDialog::getOpenFileName(this, "Öffnen", path.isEmpty() ? baseDir() : QFileInfo(path).absolutePath());
             if (p.isEmpty()) return false;
         }
         p = expand(p);
@@ -623,9 +631,75 @@ private:
         start->setTheme(t);
     }
 
+    // Arbeitsordner, sonst Home
+    static QString baseDir() {
+        QString ws = StartScreen::workspace();
+        return ws.isEmpty() ? QDir::homePath() : ws;
+    }
+
+    // ~ auflösen; relative Namen liegen im Arbeitsordner
     static QString expand(QString p) {
+        if (p == "~") return QDir::homePath();
         if (p.startsWith("~/")) p = QDir::homePath() + p.mid(1);
+        QString ws = StartScreen::workspace();
+        if (!ws.isEmpty() && QDir::isRelativePath(p)) p = QDir(ws).filePath(p);
         return p;
+    }
+
+    // freier Name im Arbeitsordner: notiz.txt, notiz-2.txt, …
+    static QString freeName(const QString &dir) {
+        QDir d(dir);
+        if (!d.exists("notiz.txt")) return "notiz.txt";
+        for (int i = 2;; ++i)
+            if (!d.exists(QString("notiz-%1.txt").arg(i))) return QString("notiz-%1.txt").arg(i);
+    }
+
+    // neue Datei ohne Namen: im Arbeitsordner nur nach dem Namen fragen
+    QString askNewName() {
+        QString ws = StartScreen::workspace();
+        if (ws.isEmpty()) return QFileDialog::getSaveFileName(this, "Speichern unter", QDir(baseDir()).filePath("notiz.txt"));
+        for (;;) {
+            bool ok = false;
+            QString n = QInputDialog::getText(this, "Neue Datei", "Name im Arbeitsordner " + ws + ":",
+                                              QLineEdit::Normal, freeName(ws), &ok).trimmed();
+            if (!ok || n.isEmpty()) return {};
+            if (QFileInfo(n).suffix().isEmpty()) n += ".txt";
+            QString p = expand(n);
+            if (!QFileInfo::exists(p)) {
+                QDir().mkpath(QFileInfo(p).absolutePath());
+                return p;
+            }
+            if (QMessageBox::question(this, "Gibt es schon", QFileInfo(p).fileName() + " gibt es schon. Überschreiben?") ==
+                QMessageBox::Yes)
+                return p;
+        }
+    }
+
+    void chooseWorkspace(const QString &arg) {
+        QString d;
+        if (arg == "-") {
+            StartScreen::setWorkspace({});
+            ed->message("Kein Arbeitsordner mehr");
+            updateTitle();
+            if (stack->currentWidget() == start) showStart();
+            return;
+        }
+        if (arg.isEmpty()) {
+            d = QFileDialog::getExistingDirectory(this, "Arbeitsordner wählen", baseDir());
+            if (d.isEmpty()) { ed->setFocus(); return; }
+        } else {
+            d = arg.startsWith("~") ? QDir::homePath() + arg.mid(1) : arg;
+            if (QDir::isRelativePath(d)) d = QDir(baseDir()).filePath(d);
+            if (!QFileInfo(d).isDir()) {
+                ed->message("Ordner " + d + " gibt es nicht", true);
+                return;
+            }
+        }
+        StartScreen::setWorkspace(d);
+        ed->message("Arbeitsordner: " + QDir(d).absolutePath() + " – neue Dateien landen hier");
+        updateTitle();
+        if (stack->currentWidget() == start) showStart();
+        else ed->setFocus();
     }
 
     void setPath(const QString &p) {
@@ -636,7 +710,9 @@ private:
 
     void updateTitle() {
         QString name = path.isEmpty() ? "Unbenannt" : QFileInfo(path).fileName();
-        setWindowTitle((ed->isModified() ? "• " : "") + name + " – sobert");
+        QString ws = StartScreen::workspace();
+        QString folder = ws.isEmpty() ? QString() : " – " + QFileInfo(ws).fileName();
+        setWindowTitle((ed->isModified() ? "• " : "") + name + folder + " – sobert");
     }
 
     void newDoc(bool force) {
@@ -653,7 +729,7 @@ private:
     bool save(const QString &target) {
         QString p = target.isEmpty() ? path : expand(target);
         if (p.isEmpty()) {
-            p = QFileDialog::getSaveFileName(this, "Speichern unter", "notiz.txt");
+            p = askNewName();
             if (p.isEmpty()) return false;
         }
         QFile f(p);
@@ -672,7 +748,8 @@ private:
     }
 
     void saveAs() {
-        QString p = QFileDialog::getSaveFileName(this, "Speichern unter", path.isEmpty() ? "notiz.txt" : path);
+        QString p = QFileDialog::getSaveFileName(this, "Speichern unter",
+                                                 path.isEmpty() ? QDir(baseDir()).filePath(freeName(baseDir())) : path);
         if (!p.isEmpty()) save(p);
     }
 

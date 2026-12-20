@@ -22,6 +22,10 @@ public:
     std::function<void()> onNew;
     std::function<void()> onOpenDialog;
     std::function<void()> onQuit;
+    std::function<void()> onChooseDir;  // Arbeitsordner wählen
+
+    static QString workspace();         // gewählter Arbeitsordner, leer = keiner
+    static void setWorkspace(const QString &dir);
 
     static QStringList recentFiles();  // vorhandene, neueste zuerst
     static void addRecent(const QString &path);
@@ -33,7 +37,7 @@ protected:
 private:
     QListWidget *recent, *files;
     QLabel *title, *sub, *recentHead, *filesHead, *hint;
-    QPushButton *newBtn, *openBtn;
+    QPushButton *newBtn, *openBtn, *dirBtn;
     QString dir;
     const Theme *thm = &themes().front();
 
