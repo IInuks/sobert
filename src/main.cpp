@@ -46,6 +46,7 @@ static QString keysHtml() {
         {"Strg+,", "Einstellungen"},
         {"F2", "Mathe-Ansicht ↔ Rohtext"},
         {"Alt+↑  Alt+↓", "doppelt unterstrichenes Ergebnis einer anderen Zeile einfügen (Tab bestätigt)"},
+        {"Strg+↑  Strg+↓", "Ergebnis oder Wert (a=4) einer anderen Zeile einfügen (Tab bestätigt)"},
         {"Strg+S", "Speichern"},
         {"Strg++ / Strg+-", "Schrift größer / kleiner"},
     });
@@ -98,7 +99,7 @@ static QString keysHtml() {
         {"Leertaste", "in Bruch oder Hochzahl: dahinter springen (sonst Leerzeichen)"},
         {"Alt+↑  Alt+↓", "Ergebnis einer anderen Zeile grau vorschlagen (↑ = darüber), nochmal drücken = nächstes, Tab fügt ein, Esc bricht ab"},
         {"↑  ↓", "im Bruch: zwischen Zähler und Nenner wechseln (sonst Zeile hoch/runter)"},
-        {"Strg+↑  Strg+↓", "falsche Gleichung (3=4): andere richtige Varianten zeigen (3+1=4, 4=4 …), Tab ersetzt die Zeile"},
+        {"Strg+↑  Strg+↓", "Ergebnis oder Wert einer anderen Zeile grau vorschlagen (auch a=4 → 4), Tab fügt ein · am Ende einer falschen Gleichung: andere richtige Varianten (3+1=4, 4=4 …)"},
         {"←  →", "über versteckte Klammern hinweg bewegen"},
         {"Esc", "Vorschlag ignorieren und Normalmodus"},
         {"Enter", "neue Zeile / Umformung / Abschreiben"},
@@ -238,7 +239,17 @@ unterstrichen, die Punkte verschwinden. Das ist alles nach dem letzten <code>=</
 <b>Alt+↑</b> zeigt das nächste unterstrichene Ergebnis darüber grau an der Cursor-Stelle (seine Zeile wird
 markiert). Nochmal Alt+↑ / Alt+↓ nimmt ein anderes, <b>Tab</b> fügt es ein, <b>Esc</b> bricht ab.
 Im Normalmodus wird hinter dem Cursor eingefügt. In den Einstellungen kannst du umstellen, dass
-<i>alle</i> Ergebnisse angeboten werden.</p>
+<i>alle</i> Ergebnisse angeboten werden.<br>
+<b>Strg+↑ / Strg+↓</b> geht genauso, bietet aber jede Zeile mit einem Wert an: Ergebnisse und
+Variablen (<code>a=4</code> → 4).</p>
+
+<h3>Live nachrechnen</h3>
+<p>Änderst du einen Wert, rechnen sich die Zeilen <i>darunter</i> neu: <code>a=2</code>, darunter
+<code>1+a=3</code> – aus <code>a=4</code> wird darunter <code>1+a=5</code>. Genauso bei Umformungen:
+aus <code>a+b=c|+3</code> wird <code>|+4</code>, dann wird die Zeile darunter <code>a+b+4=c+4</code>.
+Nur Zeilen, die vorher richtig ausgerechnet waren, ändern sich; ein falsches Ergebnis bleibt stehen.
+Zeilen darüber ändern sich nie, und eine neue Definition (<code>a=7</code> weiter unten) gilt erst ab dort.
+Abschalten geht in den Einstellungen.</p>
 
 <h3>Schreibweise</h3>
 <p>Alle Zeilen werden schön gesetzt, auch die, in der du schreibst:<br>
@@ -352,6 +363,8 @@ public:
         add(lay, "+- tippen schlägt ± vor   (Tab)", &Editor::Settings::pmOffer, c);
         add(lay, "± in der Rechnung: = Enter schlägt zwei Zeilen vor   (eine mit +, eine mit −)",
             &Editor::Settings::pmSplit, c);
+        add(lay, "Ergebnisse live nachrechnen   (a=2 → a=4: 1+a=3 darunter wird 1+a=5, Umformungen auch)",
+            &Editor::Settings::liveUpdate, c);
         auto *dec = new ChoiceLabel(this);
         auto showDec = [this, dec] {
             int n = this->ed->settings().decimals;
@@ -423,6 +436,7 @@ public:
         q.setValue("fixSuggest", s.fixSuggest);
         q.setValue("pmOffer", s.pmOffer);
         q.setValue("pmSplit", s.pmSplit);
+        q.setValue("liveUpdate", s.liveUpdate);
         q.setValue("startInsert", s.startInsert);
         q.setValue("theme", s.theme);
         q.setValue("decimals", s.decimals);
@@ -444,6 +458,7 @@ public:
         s.fixSuggest = q.value("fixSuggest", s.fixSuggest).toBool();
         s.pmOffer = q.value("pmOffer", s.pmOffer).toBool();
         s.pmSplit = q.value("pmSplit", s.pmSplit).toBool();
+        s.liveUpdate = q.value("liveUpdate", s.liveUpdate).toBool();
         s.startInsert = q.value("startInsert", s.startInsert).toBool();
         s.theme = themeByName(q.value("theme", s.theme).toString()).name;
         s.decimals = std::clamp(q.value("decimals", s.decimals).toInt(), 0, 12);

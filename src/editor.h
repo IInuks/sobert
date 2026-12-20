@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QWidget>
 #include <functional>
+#include <set>
 
 class Editor : public QWidget {
     Q_OBJECT
@@ -31,6 +32,7 @@ public:
         bool jumpMarked = true;    // Alt+↑↓: nur doppelt unterstrichene Ergebnisse (sonst alle)
         bool pmOffer = true;       // "+-" -> Tab macht ±
         bool pmSplit = true;       // ± in der Rechnung: = Enter schlägt + und − in zwei Zeilen vor
+        bool liveUpdate = true;    // Wert darüber geändert: Ergebnisse/Umformungen darunter rechnen sich neu
         int decimals = 4;          // Nachkommastellen bei gerundeten Ergebnissen
         QString theme = "Dunkel";
     };
@@ -129,6 +131,9 @@ private:
     bool dismissed = false;
     int pickRow = -1;          // Alt+↑↓: Zeile, deren Ergebnis gerade vorgeschlagen wird
     QString pickText;
+    QStringList liveBase, liveOut; // Stand vor der Bearbeitung / was live hineingeschrieben wurde
+    int liveRow = -1;
+    bool liveReset = true;
     int fixIdx = 0, fixRow = -1; // Strg+↑↓: welche Korrektur gerade gezeigt wird
     QString fixLine;
     mutable QString fixKey;      // Zwischenspeicher für fixes()
@@ -186,7 +191,13 @@ private:
     QString inlineEnterSuggestion() const; // "1+1=2 =" -> " 2=2" in derselben Zeile
     std::vector<QString> lineErrors(int upTo) const; // falsche Gleichungen ("1=2"), leer = ok
     bool typeCaret();               // ^ als Hochzahl öffnen
-    void pickResult(int dir);       // Alt+↑↓: Ergebnis einer anderen Zeile als Vorschlag
+    void pickResult(int dir, bool values = false); // Alt+↑↓ Ergebnisse, Strg+↑↓ auch Werte (a=4)
+    bool hasConstResult(int r) const; // hinter dem letzten = steht ein Zahlenwert
+    // Live nachrechnen: Zustand, bevor die Cursor-Zeile bearbeitet wurde
+    void liveBegin();
+    void liveRecalc();
+    void liveStep(math::Defs &d, std::set<QString> &global, int i) const;
+    QString planFor(int p) const;  // was Enter unter Zeile p vorschlagen würde (null = nichts)
     bool isResultRow(int r) const;
     void dropEmptyMark();           // "x=.." ohne Ergebnis -> "x="
     QString resultText(int r) const;

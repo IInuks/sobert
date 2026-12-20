@@ -463,6 +463,36 @@ int main(int argc, char **argv) {
         if (!ok) ++fails;
         printf("%s Bruch %s\n", ok ? "ok  " : "FAIL", l);
     }
+    // Live nachrechnen: Wert darüber ändern -> Ergebnis/Umformung darunter ändert sich
+    e.setText("a=2\n1+a=3\ntext"); keys(e, "ggA"); key(e, Qt::Key_Backspace);
+    check(e, "live: halb getippt (a=) zeigt alten Stand", "a=\n1+a=3\ntext");
+    keys(e, "4");
+    check(e, "live: a=4 -> 1+a=5", "a=4\n1+a=5\ntext");
+    key(e, Qt::Key_Escape); keys(e, "u");
+    check(e, "live: u macht beides rückgängig", "a=2\n1+a=3\ntext");
+    e.setText("a=2\n1+a=4"); keys(e, "ggA"); key(e, Qt::Key_Backspace); keys(e, "7");
+    check(e, "live: falsches Ergebnis bleibt", "a=7\n1+a=4");
+    e.setText("a=1\n2a=2\na=7\n2a=14"); keys(e, "ggA"); key(e, Qt::Key_Backspace); keys(e, "3");
+    check(e, "live: nur bis zur nächsten Definition", "a=3\n2a=6\na=7\n2a=14");
+    e.setText("a=1\n2a=2\na=7\n2a=14"); keys(e, "jjA"); key(e, Qt::Key_Backspace); keys(e, "5");
+    check(e, "live: Änderung darunter lässt Rechnung darüber", "a=1\n2a=2\na=5\n2a=10");
+    e.setText("a=2\nb=a+1=3..\n2b=6"); keys(e, "ggA"); key(e, Qt::Key_Backspace); keys(e, "4");
+    check(e, "live: Kette über b", "a=4\nb=a+1=5..\n2b=10");
+    reset(e); keys(e, "ia+b=c|+3"); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    QString um = e.text();
+    key(e, Qt::Key_Escape); keys(e, "ggA"); key(e, Qt::Key_Backspace); keys(e, "4");
+    check(e, "live: Umformung |+3 -> |+4", QString(um).replace("3", "4"));
+    keys(e, " | -b"); key(e, Qt::Key_Escape);
+    e.setText("3x=y | -y\n3x-y=0\n| +1\n3x-y+1=1"); keys(e, "ggA"); key(e, Qt::Key_Backspace); key(e, Qt::Key_Backspace);
+    keys(e, "+y");
+    check(e, "live: Umformung mit Kette darunter", "3x=y | +y\n3x+y=2y\n| +1\n3x+y+1=2y+1");
+    // Strg+↑↓: Ergebnisse und Werte
+    e.setText("a=4\n1+a=5\nx"); keys(e, "GA+");
+    key(e, Qt::Key_Up, Qt::ControlModifier); key(e, Qt::Key_Tab);
+    check(e, "Strg+↑ Tab: Ergebnis darüber", "a=4\n1+a=5\nx+5");
+    keys(e, "+");
+    key(e, Qt::Key_Up, Qt::ControlModifier); key(e, Qt::Key_Up, Qt::ControlModifier); key(e, Qt::Key_Tab);
+    check(e, "Strg+↑↑ Tab: Wert von a", "a=4\n1+a=5\nx+5+4");
     // Screenshot: ± geteilt, zweite Vorschlagszeile vor dem Tab
     e.setText(QString::fromUtf8("x=(4±2)/2=\nunten")); key(e, Qt::Key_Escape); keys(e, "ggA"); key(e, Qt::Key_Return);
     QApplication::processEvents();

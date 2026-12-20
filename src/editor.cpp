@@ -80,6 +80,7 @@ void Editor::setText(const QString &t) {
     undoStack.clear();
     redoStack.clear();
     pendingRow = -1;
+    liveReset = true;
     layoutCache.clear();
     setMode(Normal);
     setModified(false);
@@ -110,6 +111,7 @@ void Editor::modify() {
 
 void Editor::undo() {
     if (undoStack.empty()) { message("Nichts rückgängig zu machen"); return; }
+    liveReset = true;
     redoStack.push_back({lines, row, col});
     Snapshot s = undoStack.back();
     undoStack.pop_back();
@@ -122,6 +124,7 @@ void Editor::undo() {
 
 void Editor::redo() {
     if (redoStack.empty()) { message("Nichts wiederherzustellen"); return; }
+    liveReset = true;
     undoStack.push_back({lines, row, col});
     Snapshot s = redoStack.back();
     redoStack.pop_back();
@@ -595,6 +598,11 @@ void Editor::search(bool forward, bool skipCurrent) {
 // ================= Tasten =================
 
 void Editor::keyPressEvent(QKeyEvent *e) {
+    liveBegin();
+    struct LiveEnd {
+        Editor *ed;
+        ~LiveEnd() { ed->liveRecalc(); ed->liveBegin(); }
+    } liveEnd{this};
     if (mode_ != Command && mode_ != Search && pending.isEmpty()) msg.clear();
     bool ctrl = e->modifiers() & Qt::ControlModifier;
     if (e->key() == Qt::Key_F1) { if (onHelp) onHelp(); return; }
@@ -625,6 +633,13 @@ void Editor::keyPressEvent(QKeyEvent *e) {
             return;
         }
     }
+    if (ctrlArrow && mode_ != Command && mode_ != Search) {
+        // Strg+↑↓: Ergebnis oder Wert (a=4) einer anderen Zeile grau vorschlagen, Tab fügt ein
+        pickResult(e->key() == Qt::Key_Down ? 1 : -1, true);
+        ensureVisible();
+        update();
+        return;
+    }
     if (mode_ != Command && mode_ != Search && keySelection(e)) {
         pickRow = -1;
         dropEmptyMark();
@@ -632,7 +647,8 @@ void Editor::keyPressEvent(QKeyEvent *e) {
         update();
         return;
     }
-    if (pickRow >= 0 && !altArrow && e->key() != Qt::Key_Tab && e->key() != Qt::Key_Alt) {
+    if (pickRow >= 0 && !altArrow && !ctrlArrow && e->key() != Qt::Key_Tab && e->key() != Qt::Key_Alt &&
+        e->key() != Qt::Key_Control) {
         // Ergebnis-Vorschlag: Esc bricht nur ihn ab, jede andere Taste verwirft ihn und wirkt normal
         pickRow = -1;
         if (e->key() == Qt::Key_Escape) { message("Ergebnis-Vorschlag verworfen"); update(); return; }
@@ -1205,6 +1221,11 @@ void Editor::runCommand(const QString &raw) {
 }
 
 void Editor::inputMethodEvent(QInputMethodEvent *e) {
+    liveBegin();
+    struct LiveEnd {
+        Editor *ed;
+        ~LiveEnd() { ed->liveRecalc(); ed->liveBegin(); }
+    } liveEnd{this};
     QString t = e->commitString();
     if (!t.isEmpty()) {
         if (mode_ == Insert) {
@@ -1290,6 +1311,150 @@ math::Defs Editor::defsBefore(int r, int depth) const {
         }
     }
     return d;
+}
+
+// Zeile i zu den Variablen dazunehmen (wie defsBefore, Schritt für Schritt)
+void Editor::liveStep(math::Defs &d, std::set<QString> &global, int i) const {
+    if (isComment(lines[i])) { keepGlobals(d, global); return; }
+    const QString l = calcPart(lines[i]);
+    QString line = l.contains('@') ? expandRefs(l, i, 1) : l;
+    if (auto def = math::definition(line, d)) {
+        d[def->first] = def->second;
+        if (math::isGlobalDefinition(line)) global.insert(def->first);
+    }
+}
+
+// ================= Live nachrechnen =================
+// Wird eine Zeile geändert (a=2 -> a=4, "| +3" -> "| +4"), rechnen sich die Zeilen darunter neu,
+// die vorher genau das ausgerechnete Ergebnis / die vorgeschlagene Umformung enthielten.
+// Verglichen wird immer mit dem Stand, bevor die Cursor-Zeile bearbeitet wurde (liveBase):
+// so geht beim Zwischenstand "a=" nichts verloren.
+
+void Editor::liveBegin() {
+    if (liveReset || liveBase.size() != lines.size() || row != liveRow) {
+        liveBase = liveOut = lines;
+        liveRow = row;
+        liveReset = false;
+    }
+}
+
+QString Editor::planFor(int p) const {
+    if (p < 0 || p >= lines.size()) return {};
+    QString code = layout::codePart(lines[p]);
+    while (!code.isEmpty() && code.back().isSpace()) code.chop(1);
+    if (!code.contains('|') && !code.endsWith('=')) return {};
+    QString out;
+    int prefix = 0;
+    if (!enterPlan(p, &out, &prefix, nullptr, nullptr)) return {};
+    out = out.trimmed();
+    if (out.isEmpty() || out == "=") return {};
+    return out;
+}
+
+namespace {
+// Rechenteil einer Zeile: bis zu "|" oder "#" (Länge), ohne ".." und Leerzeichen am Ende
+int liveSegEnd(const QString &t) {
+    int end = layout::codePart(t).size();
+    int bar = t.left(end).indexOf('|');
+    if (bar >= 0) end = bar;
+    while (end > 0 && t[end - 1].isSpace()) --end;
+    if (end >= 2 && t.mid(end - 2, 2) == ".." && !(end >= 3 && t[end - 3] == '.')) {
+        end -= 2;
+        while (end > 0 && t[end - 1].isSpace()) --end;
+    }
+    return end;
+}
+
+// "1+a=3": Rechnung "1+a" und wo das Ergebnis "3" steht
+bool liveResultSpan(const QString &t, QString *expr, int *from, int *to) {
+    if (t.trimmed().startsWith("//")) return false;
+    int end = liveSegEnd(t);
+    QString seg = t.left(end);
+    for (QChar c : {QChar('<'), QChar('>'), QChar(0x2264), QChar(0x2265), QChar(0x2260)})
+        if (seg.contains(c)) return false;
+    int last = seg.lastIndexOf('=');
+    if (last <= 0) return false;
+    int prev = seg.lastIndexOf('=', last - 1);
+    QString e = seg.mid(prev + 1, last - prev - 1).trimmed();
+    static const QRegularExpression bareName("^&?[A-Za-z][A-Za-z0-9]*&?$");
+    if (e.isEmpty() || bareName.match(e).hasMatch()) return false; // "a=5" ist eine Definition
+    int f = last + 1;
+    while (f < end && seg[f].isSpace()) ++f;
+    if (f >= end) return false;
+    *expr = e;
+    *from = f;
+    *to = end;
+    return true;
+}
+
+QString liveBare(QString x) { x.remove(' '); return x; }
+} // namespace
+
+void Editor::liveRecalc() {
+    if (liveReset || !cfg.liveUpdate || liveBase.size() != lines.size() || row != liveRow ||
+        lines == liveOut)
+        return;
+    int n = int(lines.size());
+    int k = 0;
+    while (k < n && lines[k] == liveOut[k]) ++k;
+    k = std::min(k, row);
+    // Variablen Zeile für Zeile mitführen: alter Stand (liveBase) und neuer (lines)
+    math::Defs oldD, newD;
+    std::set<QString> oldG, newG;
+    bool changed = false;
+    for (int j = 0; j < n; ++j) {
+        // vom Benutzer selbst geänderte Zeilen (nicht unsere Ausgabe) bleiben, wie sie sind
+        if (j > k && lines[j] == liveOut[j]) {
+            const QString base = liveBase[j];
+            QString nl = base;
+            // 1) Umformung / "= Enter"-Vorschlag der Zeile darüber
+            {
+                int bar = layout::codePart(base).indexOf('|');
+                int headEnd = bar >= 0 ? bar : layout::codePart(base).size();
+                QString head = base.left(headEnd);
+                std::swap(lines, liveBase);
+                QString oldPlan = head.trimmed().isEmpty() ? QString() : planFor(j - 1);
+                std::swap(lines, liveBase);
+                if (!oldPlan.isNull() && liveBare(head) == liveBare(oldPlan)) {
+                    QString newPlan = planFor(j - 1);
+                    if (!newPlan.isNull()) {
+                        QString h = head;
+                        int tw = 0;
+                        while (tw < h.size() && h[h.size() - 1 - tw].isSpace()) ++tw;
+                        nl = leadingWs(base) + newPlan + h.right(tw) + base.mid(headEnd);
+                    }
+                }
+            }
+            // 2) Ergebnis in der Zeile: "1+a=3" -> "1+a=5"
+            {
+                QString e0, e1;
+                int f0, t0, f1, t1;
+                if (liveResultSpan(base, &e0, &f0, &t0) && liveResultSpan(nl, &e1, &f1, &t1)) {
+                    auto calc = [&](int r, const QString &e, const math::Defs &d) -> std::optional<QString> {
+                        if (math::looksLikeText(e, d)) return std::nullopt;
+                        return math::evaluate(math::closeBrackets(expandRefs(e, r)), d, math::detectStyle(e));
+                    };
+                    std::swap(lines, liveBase);
+                    auto oldV = calc(j, e0, oldD);
+                    std::swap(lines, liveBase);
+                    if (oldV && liveBare(*oldV) == liveBare(base.mid(f0, t0 - f0))) {
+                        lines[j] = nl; // für @-Bezüge auf diese Zeile
+                        auto newV = calc(j, e1, newD);
+                        if (newV) nl = nl.left(f1) + *newV + nl.mid(t1);
+                        else if (nl != base) nl = base; // halb getippt: alten Stand zeigen
+                    }
+                }
+            }
+            if (lines[j] != nl || liveOut[j] != nl) changed = true;
+            lines[j] = nl;
+            liveOut[j] = nl;
+        }
+        std::swap(lines, liveBase);
+        liveStep(oldD, oldG, j);
+        std::swap(lines, liveBase);
+        liveStep(newD, newG, j);
+    }
+    if (changed) update();
 }
 
 // Falsche Gleichungen ("1=2") für die Zeilen 0..upTo-1: Beschreibung oder leer
@@ -1798,6 +1963,11 @@ bool Editor::isResultRow(int r) const {
     if (c < 0) return false;
     if (layout::hasResultMark(lines[r])) return true;
     if (cfg.jumpMarked) return false;
+    return hasConstResult(r);
+}
+
+bool Editor::hasConstResult(int r) const {
+    if (resultCol(r) < 0) return false;
     QString rhs = resultText(r);
     if (rhs.isEmpty() || math::looksLikeText(rhs, defsBefore(r))) return false;
     math::NodeP n = math::parse(math::closeBrackets(expandRefs(rhs, r)));
@@ -1817,13 +1987,14 @@ QString Editor::resultText(int r) const {
 }
 
 // Alt+↑ / Alt+↓: Ergebnis einer anderen Zeile grau in der Cursor-Zeile vorschlagen, Tab fügt es ein
-void Editor::pickResult(int dir) {
+void Editor::pickResult(int dir, bool values) {
     std::vector<int> hits;
     for (int r = 0; r < lines.size(); ++r)
-        if (r != row && isResultRow(r)) hits.push_back(r);
+        if (r != row && (values ? (hasConstResult(r) || lineValue(r).has_value()) : isResultRow(r))) hits.push_back(r);
     if (hits.empty()) {
-        message(cfg.jumpMarked ? "Keine doppelt unterstrichenen Ergebnisse (12.. hinter ein Ergebnis schreiben)"
-                               : "Keine Ergebnisse gefunden");
+        message(values ? "Keine Ergebnisse oder Werte in anderen Zeilen"
+                : cfg.jumpMarked ? "Keine doppelt unterstrichenen Ergebnisse (12.. hinter ein Ergebnis schreiben)"
+                                 : "Keine Ergebnisse gefunden");
         return;
     }
     if (mode_ == Visual || mode_ == VisualLine) setMode(Normal);
@@ -1844,9 +2015,18 @@ void Editor::pickResult(int dir) {
         if (idx < 0) idx = 0;
     }
     pickRow = hits[idx];
-    pickText = resultText(pickRow);
-    message(QString("Ergebnis aus Zeile %1  (%2 von %3)  ·  Alt+↑↓ anderes  ·  Tab fügt ein  ·  Esc bricht ab")
-                .arg(pickRow + 1).arg(idx + 1).arg(hits.size()));
+    if (values && !hasConstResult(pickRow)) {
+        pickText = *lineValue(pickRow);
+        if (pickText.startsWith('(') && pickText.endsWith(')') && !pickText.contains(")/(")) {
+            QString in = pickText.mid(1, pickText.size() - 2);
+            if (!in.contains('(') && !in.contains(')')) pickText = in;
+        }
+    } else {
+        pickText = resultText(pickRow);
+    }
+    message(QString("%1 aus Zeile %2  (%3 von %4)  ·  %5+↑↓ anderes  ·  Tab fügt ein  ·  Esc bricht ab")
+                .arg(values ? "Wert" : "Ergebnis").arg(pickRow + 1).arg(idx + 1).arg(hits.size())
+                .arg(values ? "Strg" : "Alt"));
 }
 
 // ================= Zeichnen =================
