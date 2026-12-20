@@ -349,6 +349,9 @@ public:
             &Editor::Settings::fixSuggest, c);
         add(lay, "Alt+↑↓ bietet nur doppelt unterstrichene Ergebnisse an   (aus = alle Ergebnisse)",
             &Editor::Settings::jumpMarked, c);
+        add(lay, "+- tippen schlägt ± vor   (Tab)", &Editor::Settings::pmOffer, c);
+        add(lay, "± in der Rechnung: = Enter schlägt zwei Zeilen vor   (eine mit +, eine mit −)",
+            &Editor::Settings::pmSplit, c);
         auto *dec = new ChoiceLabel(this);
         auto showDec = [this, dec] {
             int n = this->ed->settings().decimals;
@@ -418,6 +421,8 @@ public:
         q.setValue("spaceExit", s.spaceExit);
         q.setValue("jumpMarked", s.jumpMarked);
         q.setValue("fixSuggest", s.fixSuggest);
+        q.setValue("pmOffer", s.pmOffer);
+        q.setValue("pmSplit", s.pmSplit);
         q.setValue("startInsert", s.startInsert);
         q.setValue("theme", s.theme);
         q.setValue("decimals", s.decimals);
@@ -437,6 +442,8 @@ public:
         s.spaceExit = q.value("spaceExit", s.spaceExit).toBool();
         s.jumpMarked = q.value("jumpMarked", s.jumpMarked).toBool();
         s.fixSuggest = q.value("fixSuggest", s.fixSuggest).toBool();
+        s.pmOffer = q.value("pmOffer", s.pmOffer).toBool();
+        s.pmSplit = q.value("pmSplit", s.pmSplit).toBool();
         s.startInsert = q.value("startInsert", s.startInsert).toBool();
         s.theme = themeByName(q.value("theme", s.theme).toString()).name;
         s.decimals = std::clamp(q.value("decimals", s.decimals).toInt(), 0, 12);

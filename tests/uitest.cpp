@@ -52,6 +52,21 @@ int main(int argc, char **argv) {
     check(e, "1+1= Enter", "1+1=\n= 2");
     reset(e); keys(e, "i1+1=2 ="); key(e, Qt::Key_Tab);
     check(e, "1+1=2 = Tab ohne Enter", "1+1=2 = 2=2");
+    reset(e); keys(e, "i3+-"); key(e, Qt::Key_Tab);
+    check(e, "+- Tab -> ±", QString::fromUtf8("3±"));
+    reset(e); keys(e, "ix=3+-"); key(e, Qt::Key_Tab); keys(e, "2="); key(e, Qt::Key_Return);
+    check(e, "± Enter: nur Vorschlag", QString::fromUtf8("x=3±2=\n"));
+    key(e, Qt::Key_Tab);
+    check(e, "± Enter Tab: beide Zeilen", QString::fromUtf8("x=3±2=\nx1=3+2=5\nx2=3-2=1"));
+    reset(e); e.setText("oben\nunten"); key(e, Qt::Key_Escape); keys(e, "A");
+    key(e, Qt::Key_Return); keys(e, "10 "); keys(e, QString::fromUtf8("±")); keys(e, "4 ="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "± Rechnung, keine Zeile geloescht", QString::fromUtf8("oben\n10 ±4 =\n= 10 +4 = 14\n= 10 -4 = 6\nunten"));
+    { Editor::Settings s = e.settings(); s.pmSplit = false; e.setSettings(s);
+      reset(e); keys(e, "ix=3"); keys(e, QString::fromUtf8("±")); keys(e, "2="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+      check(e, "± aus: kein Teilen", QString::fromUtf8("x=3±2=\nx=3±2"));
+      s.pmSplit = true; e.setSettings(s); }
+    reset(e); keys(e, "ia=(4"); keys(e, QString::fromUtf8("±")); keys(e, "2)/2="); key(e, Qt::Key_Return); key(e, Qt::Key_Tab);
+    check(e, "± a1/a2", QString::fromUtf8("a=(4±2)/2=\na1=(4+2)/2=3\na2=(4-2)/2=1"));
     reset(e); keys(e, "ilog(2)+x+x="); key(e, Qt::Key_Tab);
     check(e, "log mit Unbekannter = Tab", "log(2)+x+x=log(2)+2x");
     reset(e); e.setText("g=5200*b^(3)="); key(e, Qt::Key_Escape); keys(e, "GA"); key(e, Qt::Key_Tab);
@@ -448,6 +463,10 @@ int main(int argc, char **argv) {
         if (!ok) ++fails;
         printf("%s Bruch %s\n", ok ? "ok  " : "FAIL", l);
     }
+    // Screenshot: ± geteilt, zweite Vorschlagszeile vor dem Tab
+    e.setText(QString::fromUtf8("x=(4±2)/2=\nunten")); key(e, Qt::Key_Escape); keys(e, "ggA"); key(e, Qt::Key_Return);
+    QApplication::processEvents();
+    e.grab().save("build/plusminus.png");
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;
 }

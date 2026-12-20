@@ -29,6 +29,8 @@ public:
         bool startInsert = true;   // nach Öffnen/Neu im Einfügemodus (Datei: am Ende)
         bool fixSuggest = true;    // falsche Gleichung: Korrektur vorschlagen (Strg+↑↓ blättert)
         bool jumpMarked = true;    // Alt+↑↓: nur doppelt unterstrichene Ergebnisse (sonst alle)
+        bool pmOffer = true;       // "+-" -> Tab macht ±
+        bool pmSplit = true;       // ± in der Rechnung: = Enter schlägt + und − in zwei Zeilen vor
         int decimals = 4;          // Nachkommastellen bei gerundeten Ergebnissen
         QString theme = "Dunkel";
     };
@@ -123,6 +125,7 @@ private:
     // Vorschläge
     int pendingRow = -1;
     QString pendingLine;
+    QString pendingLine2;      // ± geteilt: zweite vorgeschlagene Zeile (− Variante)
     bool dismissed = false;
     int pickRow = -1;          // Alt+↑↓: Zeile, deren Ergebnis gerade vorgeschlagen wird
     QString pickText;
@@ -175,6 +178,10 @@ private:
     void keyCmdline(QKeyEvent *e);
     void runCommand(const QString &cmd);
     bool handleMathEnter();
+    bool pmPlan(int r, QString *plus, QString *minus, int *prefix) const; // ± -> + / − Zeile
+    QString ghost2() const;          // zweite Vorschlagszeile unter dem Cursor (±)
+    double ghost2Height() const;
+    bool pmOfferHere() const;        // "+-" vor dem Cursor -> Tab macht ±
     bool enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QString *errMsg) const;
     QString inlineEnterSuggestion() const; // "1+1=2 =" -> " 2=2" in derselben Zeile
     std::vector<QString> lineErrors(int upTo) const; // falsche Gleichungen ("1=2"), leer = ok

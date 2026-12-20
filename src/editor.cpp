@@ -912,6 +912,16 @@ void Editor::keyInsert(QKeyEvent *e) {
     }
     switch (e->key()) {
     case Qt::Key_Tab: {
+        if (QString g2 = ghost2(); !g2.isEmpty()) {
+            // ± geteilt: Rest der + Zeile und darunter die − Zeile (neue Zeile, nichts überschrieben)
+            QString g = ghost();
+            modify();
+            insertText(g + "\n" + g2);
+            pendingRow = -1;
+            pendingLine2.clear();
+            message("Beide Zeilen übernommen (+ und −)");
+            return;
+        }
         QString g = ghost();
         if (!g.isEmpty()) {
             bool picked = pickRow >= 0;
@@ -926,6 +936,11 @@ void Editor::keyInsert(QKeyEvent *e) {
             }
             insertText(g);
             pendingRow = -1;
+        } else if (pmOfferHere()) {
+            // "+-" -> "±"
+            modify();
+            lines[row].replace(col - 2, 2, QString(QChar(0x00B1)));
+            col -= 1;
         } else if (auto tv = tokenValue()) {
             // @2 / Variable vor dem Cursor durch den Wert ersetzen
             modify();
@@ -1417,6 +1432,7 @@ QString Editor::suggestionProblem() const {
     const QString &line = lines[row];
     QString expr = suggestionExpr(line);
     if (expr.isNull() || !liveSuggestion().isEmpty()) return {};
+    if (cfg.pmSplit && (line.contains(QChar(0x00B1)) || line.contains(QChar(0x2213)))) return {}; // Enter teilt
     if (math::looksLikeText(expr, defsBefore(row))) return {};
     QString err;
     QString refErr;
@@ -1600,9 +1616,98 @@ bool Editor::enterPlan(int r, QString *out, int *outPrefix, QString *outMsg, QSt
     return true;
 }
 
+// ± (oder ∓) in einer Zeile, die auf "=" endet: zwei Vorschlagszeilen, eine mit + und eine
+// mit − statt ±. Hinten dran das Ergebnis, wenn es eins gibt ("x=3±2=" -> "x=3+2=5", "x=3-2=1").
+bool Editor::pmPlan(int r, QString *plus, QString *minus, int *prefix) const {
+    if (!cfg.pmSplit) return false;
+    const QString line = layout::codePart(lines[r]);
+    if (isComment(line) || line.contains('|')) return false;
+    const QChar PM(0x00B1), MP(0x2213);
+    if (!line.contains(PM) && !line.contains(MP)) return false;
+    QString t = line;
+    while (!t.isEmpty() && t.back().isSpace()) t.chop(1);
+    if (!t.endsWith('=')) return false;
+    t.chop(1);
+    QString body = t.trimmed();
+    if (body.startsWith('=')) body = body.mid(1).trimmed();
+    if (body.isEmpty() || (!body.contains(PM) && !body.contains(MP))) return false;
+    bool rel = hasRelation(body);
+    int lastRel = -1;
+    for (int i = 0; i < body.size(); ++i) {
+        QChar c = body[i];
+        if (c == '=' || c == '<' || c == '>' || c == QChar(0x2264) || c == QChar(0x2265)) lastRel = i;
+    }
+    bool spaced = math::detectStyle(body).spaced || line.contains(" =");
+    math::Defs defs = defsBefore(r);
+    auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
+    auto variant = [&](QChar sign, QChar other) {
+        QString v = body;
+        v.replace(PM, sign);
+        v.replace(MP, other);
+        QString last = (rel ? v.mid(lastRel + 1) : v).trimmed();
+        QString res;
+        if (!last.contains(PM) && !last.contains(MP) && !math::looksLikeText(last, defs)) {
+            QString e = math::closeBrackets(expandRefs(last, r));
+            if (math::parse(e)) {
+                if (cfg.suggestions)
+                    if (auto val = math::evaluate(e, defs, math::detectStyle(e)); val && bare(*val) != bare(e)) res = *val;
+                if (res.isEmpty() && cfg.simplify)
+                    if (auto simp = math::simplify(e); simp && bare(*simp) != bare(e)) res = *simp;
+            }
+        }
+        if (rel) {
+            // links nur ein Name ("x=…"): x1 bei +, x2 bei −
+            int first = 0;
+            while (first < v.size() && !hasRelation(QString(v[first]))) ++first;
+            static const QRegularExpression name("^\\s*([A-Za-z][A-Za-z]*)\\s*$");
+            if (auto m = name.match(v.left(first)); m.hasMatch())
+                v.insert(m.capturedEnd(1), sign == '+' ? "1" : "2");
+        }
+        QString out = rel ? v : "= " + v;
+        if (!res.isEmpty()) out += (spaced ? " = " : "=") + res;
+        return leadingWs(line) + out;
+    };
+    *plus = variant('+', '-');
+    *minus = variant('-', '+');
+    *prefix = leadingWs(line).size() + (rel ? 0 : 2);
+    return true;
+}
+
+QString Editor::ghost2() const {
+    if (mode_ != Insert || dismissed || pickRow >= 0 || pendingLine2.isEmpty() || pendingRow != row) return {};
+    const QString &line = lines[row];
+    if (col != line.size() || !pendingLine.startsWith(line)) return {};
+    return pendingLine2;
+}
+
+double Editor::ghost2Height() const {
+    if (ghost2().isEmpty()) return 0;
+    QFontMetricsF fm(fnt);
+    return fm.height() + fm.height() * 0.2;
+}
+
+bool Editor::pmOfferHere() const {
+    if (mode_ != Insert || !cfg.pmOffer || col < 2 || cursorInComment()) return false;
+    return lines[row].mid(col - 2, 2) == "+-";
+}
+
 bool Editor::handleMathEnter() {
     QString suggestion, msg, err;
     int prefixLen = 0;
+    pendingLine2.clear();
+    {
+        QString plus, minus;
+        if (pmPlan(row, &plus, &minus, &prefixLen)) {
+            message("Tab übernimmt beide Zeilen (± → + und −)");
+            modify();
+            col = lines[row].size();
+            insertText("\n" + plus.left(prefixLen));
+            pendingRow = row;
+            pendingLine = plus;
+            pendingLine2 = minus;
+            return true;
+        }
+    }
     if (!enterPlan(row, &suggestion, &prefixLen, &msg, &err)) {
         if (!err.isEmpty()) message(err, true);
         return false;
@@ -1850,7 +1955,7 @@ double Editor::lineHeight(int r) const {
     QFontMetricsF fm(fnt);
     double d = fm.descent();
     if (!isRaw(r)) d = std::max(d, boxFor(r)->desc);
-    return lineAscent(r) + d + linePad(fm);
+    return lineAscent(r) + d + linePad(fm) + (r == row ? ghost2Height() : 0);
 }
 
 double Editor::gutterWidth() const {
@@ -1913,6 +2018,11 @@ void Editor::drawGhost(QPainter &p, double x, double base) const {
             return;
         }
         p.drawText(QPointF(x + 1, base), g);
+    } else if (pmOfferHere()) {
+        QFont f = fnt;
+        f.setPointSizeF(fnt.pointSizeF() * 0.8);
+        p.setFont(f);
+        p.drawText(QPointF(x + 5, base), "→ ±  (Tab)");
     } else if (auto tv = tokenValue()) {
         QFont f = fnt;
         f.setPointSizeF(fnt.pointSizeF() * 0.8);
@@ -2233,6 +2343,16 @@ void Editor::paintEvent(QPaintEvent *) {
                         p.fillRect(QRectF(cx, top, cw, ch), cc);
                     }
                 }
+            }
+        }
+        if (r == row) {
+            if (QString g2 = ghost2(); !g2.isEmpty()) {
+                // zweite Vorschlagszeile (− Variante) unter der Cursor-Zeile
+                QColor gc = T.fg;
+                gc.setAlphaF(T.light ? 0.42 : 0.38);
+                p.setFont(fnt);
+                p.setPen(gc);
+                p.drawText(QPointF(x0, y + h - fm.descent() - linePad(fm)), g2);
             }
         }
         p.restore();
