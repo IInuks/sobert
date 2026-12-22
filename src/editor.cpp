@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "decor.h"
 
 #include <QClipboard>
 #include <algorithm>
@@ -2403,6 +2404,9 @@ void Editor::paintEvent(QPaintEvent *) {
     };
     drawGrid(QRectF(gw, 0, width() - gw, th));
     double x0 = gw + 8 - hOffset;
+    QRectF scene(0, 0, width(), th);
+    p.setFont(fnt);
+    decor::paintBackdrop(p, T, scene);
 
     Pos selA = anchor, selB{row, col};
     if (selB < selA) std::swap(selA, selB);
@@ -2410,6 +2414,31 @@ void Editor::paintEvent(QPaintEvent *) {
 
     // bis zur letzten sichtbaren Zeile (großzügig) prüfen
     std::vector<QString> errs = lineErrors(topLine + int(th / std::max(1.0, fm.height())) + 2);
+    if (T.decor != Decor::None) {
+        // Figur unten rechts; reicht Text bis zu ihr, wird sie blass
+        decor::State ds;
+        QRectF fig = decor::figureRect(T, scene);
+        double ly = 0;
+        for (int r = topLine; r < lines.size() && ly < th; ++r) {
+            double h = lineHeight(r);
+            double right = x0 + (isRaw(r) ? fm.horizontalAdvance(lines[r]) : boxFor(r)->w);
+            if (ly + h > fig.top() && ly < fig.bottom() && right > fig.left() - 12) ds.crowded = true;
+            if (ly + h > fig.top() - 3 * fm.height() && ly < fig.top() && right > fig.left() - 70) ds.quiet = true;
+            if (r == row) {
+                QColor cl = CURLINE;
+                cl.setAlphaF(0.7);
+                p.fillRect(QRectF(0, ly, width(), h), cl);
+                ds.look = QPointF(x0 + cursorX(), ly + h / 2);
+            }
+            ly += h;
+        }
+        // beim Schreiben zählt auch die Zeile darüber: die eigene wird erst nach Enter geprüft
+        auto bad = [&](int r) { return r >= 0 && r < int(errs.size()) && !errs[r].isEmpty(); };
+        ds.error = bad(row) || (mode_ == Insert && bad(row - 1));
+        ds.awake = mode_ != Normal;
+        ds.step = col;
+        decor::paintFigure(p, T, scene, ds);
+    }
     double y = 0;
     for (int r = topLine; r < lines.size() && y < th; ++r) {
         double h = lineHeight(r);
@@ -2420,7 +2449,7 @@ void Editor::paintEvent(QPaintEvent *) {
             pc.setAlphaF(0.45);
             p.fillRect(QRectF(gw + 2, y, width() - gw - 2, h), pc);
         }
-        if (r == row && CURLINE != BG) {
+        if (r == row && CURLINE != BG && T.decor == Decor::None) {
             QColor cl = CURLINE;
             if (T.grid.isValid()) cl.setAlphaF(0.6);
             p.fillRect(QRectF(0, y, width(), h), cl);
@@ -2550,53 +2579,97 @@ void Editor::paintEvent(QPaintEvent *) {
         p.drawLine(QPointF(gw + 1.5, 0), QPointF(gw + 1.5, th));
     }
 
-    // Statuszeile
+    // Statuszeile: Modus, Dateiname, rechts Variablen und Position
     double sh = fm.height() + 6;
-    QRectF sr(0, th, width(), sh);
-    p.fillRect(sr, STATUS_BG);
+    p.fillRect(QRectF(0, th, width(), height() - th), STATUS_BG);
+    p.fillRect(QRectF(0, th, width(), 1), T.line());
     QFont sf = fnt;
     sf.setPointSizeF(fnt.pointSizeF() * 0.85);
-    sf.setBold(true);
-    p.setFont(sf);
     QFontMetricsF sfm(sf);
-    QString mname = " " + modeName(mode_) + " ";
-    double mw = sfm.horizontalAdvance(mname) + 10;
-    p.fillRect(QRectF(0, th, mw, sh), modeColor(mode_, T));
-    p.setPen(BG);
-    p.drawText(QRectF(0, th, mw, sh), Qt::AlignCenter, mname);
-    sf.setBold(false);
+    QFont bf = sf;
+    bf.setBold(true);
+    bf.setPointSizeF(sf.pointSizeF() * 0.9);
+    QString mname = modeName(mode_);
+    QRectF pill(8, th + 4, QFontMetricsF(bf).horizontalAdvance(mname) + 18, sh - 6);
+    QColor mc = modeColor(mode_, T);
+    p.setPen(Qt::NoPen);
+    p.setBrush(mc);
+    p.drawRoundedRect(pill, 5, 5);
+    p.setFont(bf);
+    p.setPen(T.on(mc));
+    p.drawText(pill, Qt::AlignCenter, mname);
+
+    QRectF bar(pill.right() + 12, th + 1, width() - pill.right() - 22, sh);
     p.setFont(sf);
     p.setPen(FG);
-    QString name = (fileName.isEmpty() ? "[Unbenannt]" : fileName) + (modified ? " [+]" : "");
-    p.drawText(QRectF(mw + 10, th, width() / 2.0, sh), Qt::AlignVCenter, name);
+    QString name = sfm.elidedText(fileName.isEmpty() ? "Unbenannt" : fileName, Qt::ElideMiddle, bar.width() * 0.5);
+    p.drawText(bar, Qt::AlignVCenter, name);
+    double left = bar.left() + sfm.horizontalAdvance(name) + 12;
+    if (modified) {
+        // Punkt = nicht gespeichert
+        p.setPen(Qt::NoPen);
+        p.setBrush(T.gutterCur);
+        p.drawEllipse(QPointF(left - 2, bar.center().y()), 3.5, 3.5);
+        left += 14;
+    }
 
-    QStringList right;
-    if (!pending.isEmpty() || count) right << (count ? QString::number(count) : QString()) + pending;
+    double rx = bar.right();
+    auto rightText = [&](const QString &s) {
+        rx -= sfm.horizontalAdvance(s);
+        p.setPen(HINT);
+        p.drawText(QPointF(rx, bar.center().y() + (sfm.ascent() - sfm.descent()) / 2), s);
+        rx -= 14;
+    };
+    rightText(QString("%1:%2").arg(row + 1).arg(col + 1));
+    if (!pending.isEmpty() || count) rightText((count ? QString::number(count) : QString()) + pending);
+    // Variablen als Kärtchen, soweit Platz ist; der Rest als "+3"
     math::Defs d = defsBefore(row + 1);
     QStringList vars;
     for (auto &[k, v] : d)
-        vars << QString(k) + "=" + (v.exact ? math::formatNumber(v.r, {}) : math::formatApprox(v.d, {}));
-    if (!vars.isEmpty()) right << vars.join("  ");
-    right << QString("%1:%2").arg(row + 1).arg(col + 1);
-    p.setPen(HINT);
-    p.drawText(QRectF(width() / 2.0, th, width() / 2.0 - 10, sh), Qt::AlignVCenter | Qt::AlignRight,
-               right.join("    "));
+        vars << QString(k) + " = " + (v.exact ? math::formatNumber(v.r, {}) : math::formatApprox(v.d, {}));
+    auto chipW = [&](const QString &s) { return sfm.horizontalAdvance(s) + 14; };
+    double room = rx - left, used = 0;
+    int fit = 0;
+    for (; fit < vars.size(); ++fit) {
+        double more = fit + 1 < vars.size() ? sfm.horizontalAdvance("+99") + 8 : 0;
+        if (used + chipW(vars[fit]) + 6 + more > room) break;
+        used += chipW(vars[fit]) + 6;
+    }
+    if (fit < vars.size() && room > sfm.horizontalAdvance("+99")) rightText(QString("+%1").arg(vars.size() - fit)), rx += 8;
+    for (int k = fit - 1; k >= 0; --k) {
+        QRectF chip(rx - chipW(vars[k]), th + 4, chipW(vars[k]), sh - 6);
+        p.setPen(QPen(T.line(), 1));
+        p.setBrush(T.raised());
+        p.drawRoundedRect(chip.adjusted(0.5, 0.5, -0.5, -0.5), 5, 5);
+        p.setPen(FG);
+        p.drawText(chip, Qt::AlignCenter, vars[k]);
+        rx = chip.left() - 6;
+    }
 
     // Befehlszeile / Meldung
-    QRectF cr(8, th + sh, width() - 16, sh);
+    QRectF cr(10, th + sh, width() - 20, sh);
     p.setFont(fnt);
+    auto errorText = [&](const QString &s) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(ERR);
+        p.drawEllipse(QPointF(cr.left() + 4, cr.center().y()), 4, 4);
+        p.setPen(ERR);
+        p.drawText(cr.adjusted(16, 0, 0, 0), Qt::AlignVCenter, s);
+    };
     if (mode_ == Command || mode_ == Search) {
         QString t = (mode_ == Command ? ":" : "/") + cmdline;
         p.setPen(FG);
         p.drawText(cr, Qt::AlignVCenter, t);
-        double cx = 8 + fm.horizontalAdvance(t);
+        double cx = cr.left() + fm.horizontalAdvance(t);
         p.fillRect(QRectF(cx + 1, th + sh + 3, 2, sh - 6), CURSOR);
     } else if (!msg.isEmpty()) {
-        p.setPen(msgError ? ERR : FG);
-        p.drawText(cr, Qt::AlignVCenter, msg);
+        if (msgError) errorText(msg);
+        else {
+            p.setPen(FG);
+            p.drawText(cr, Qt::AlignVCenter, msg);
+        }
     } else if (row < int(errs.size()) && !errs[row].isEmpty()) {
-        p.setPen(ERR);
-        p.drawText(cr, Qt::AlignVCenter, "Stimmt nicht: " + errs[row]);
+        errorText("Stimmt nicht: " + errs[row]);
     } else if (QString pr = suggestionProblem(); !pr.isEmpty()) {
         p.setPen(HINT);
         p.drawText(cr, Qt::AlignVCenter, pr);

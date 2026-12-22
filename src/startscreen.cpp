@@ -1,9 +1,12 @@
 #include "startscreen.h"
+#include "decor.h"
+#include "ui.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -16,7 +19,7 @@
 
 namespace {
 
-enum Role { PathRole = Qt::UserRole, DetailRole, DirRole };
+enum Role { PathRole = Qt::UserRole, DetailRole, DirRole, NumRole };
 
 QString homeShort(QString p) {
     QString h = QDir::homePath();
@@ -45,6 +48,21 @@ bool isTextFile(const QFileInfo &fi) {
     return !f.read(1024).contains('\0');
 }
 
+// Ordner bzw. Blatt mit Eselsohr
+void drawIcon(QPainter &p, const Theme &t, const QRectF &r, bool dir) {
+    p.setPen(QPen(dir ? t.link() : t.hint, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QColor fill = dir ? t.link() : t.hint;
+    fill.setAlphaF(0.18);
+    p.setBrush(fill);
+    double x = r.left(), y = r.top();
+    if (dir)
+        p.drawPolygon(QPolygonF({{x + 2, y + 5}, {x + 8, y + 5}, {x + 10.5, y + 8}, {x + 20, y + 8}, {x + 20, y + 18}, {x + 2, y + 18}}));
+    else {
+        p.drawPolygon(QPolygonF({{x + 5, y + 2}, {x + 13, y + 2}, {x + 18, y + 7}, {x + 18, y + 20}, {x + 5, y + 20}}));
+        p.drawPolyline(QPolygonF({{x + 13, y + 2}, {x + 13, y + 7}, {x + 18, y + 7}}));
+    }
+}
+
 class ItemDelegate : public QStyledItemDelegate {
 public:
     const Theme *const *thm;
@@ -52,13 +70,13 @@ public:
 
     QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &) const override {
         QFontMetrics fm(opt.font);
-        return QSize(200, int(fm.height() * 3.1));
+        return QSize(200, int(fm.height() * 2.1 + 20));
     }
     void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override {
         const Theme &t = **thm;
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
-        QRectF r = QRectF(opt.rect).adjusted(4, 2, -4, -2);
+        QRectF r = QRectF(opt.rect).adjusted(0, 2, -2, -2);
         bool sel = opt.state & QStyle::State_Selected;
         bool focus = sel && (opt.state & QStyle::State_Active) &&
                      static_cast<const QWidget *>(opt.widget)->hasFocus();
@@ -69,21 +87,28 @@ public:
             p->setBrush(bg);
             p->drawRoundedRect(r, 6, 6);
         }
-        QFont f = opt.font;
-        QFontMetricsF fm(f);
-        double x = r.left() + 12;
-        bool isDir = idx.data(DirRole).toBool();
-        QString name = idx.data(Qt::DisplayRole).toString();
-        QFont nf = f;
-        nf.setPointSizeF(f.pointSizeF() * 1.08);
-        p->setFont(nf);
-        p->setPen(isDir ? t.accent : t.fg);
-        p->drawText(QPointF(x, r.top() + fm.height() * 1.2), (isDir ? "▸ " : "") + name);
-        QFont df = f;
+        QFont f = opt.font, nf = f, df = f;
+        nf.setPointSizeF(f.pointSizeF() * 1.05);
         df.setPointSizeF(f.pointSizeF() * 0.86);
+        QFontMetricsF fm(nf), dm(df);
+        bool enabled = idx.flags() & Qt::ItemIsEnabled, isDir = idx.data(DirRole).toBool();
+        // links: Zifferntaste (zuletzt bearbeitet) oder Symbol
+        QRectF icon(r.left() + 10, r.center().y() - 11, 22, 22);
+        QString num = idx.data(NumRole).toString();
+        if (!num.isEmpty()) {
+            p->setFont(df);
+            ui::drawKeyCap(*p, t, icon, num);
+        } else if (enabled) {
+            drawIcon(*p, t, icon, isDir);
+        }
+        double x = enabled ? icon.right() + 12 : r.left() + 12, w = r.right() - x - 8;
+        double y = r.center().y() - (fm.height() + dm.height()) / 2;
+        p->setFont(nf);
+        p->setPen(isDir ? t.link() : t.fg);
+        p->drawText(QPointF(x, y + fm.ascent()), fm.elidedText(idx.data(Qt::DisplayRole).toString(), Qt::ElideMiddle, w));
         p->setFont(df);
-        p->setPen(t.hint);
-        p->drawText(QPointF(x, r.top() + fm.height() * 2.3), idx.data(DetailRole).toString());
+        p->setPen(sel && focus ? Theme::mix(t.hint, t.fg, 0.5) : t.hint);
+        p->drawText(QPointF(x, y + fm.height() + dm.ascent()), dm.elidedText(idx.data(DetailRole).toString(), Qt::ElideMiddle, w));
         p->restore();
     }
 };
@@ -130,23 +155,24 @@ void StartScreen::setWorkspace(const QString &dir) {
 // ---------- Aufbau ----------
 
 StartScreen::StartScreen(QWidget *parent) : QWidget(parent) {
-    setAutoFillBackground(true);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(36, 26, 36, 14);
-    outer->setSpacing(10);
+    outer->setContentsMargins(32, 24, 32, 16);
+    outer->setSpacing(6);
 
     title = new QLabel("sobert", this);
     QFont tf = font();
     tf.setPointSizeF(tf.pointSizeF() * 2.4);
     tf.setBold(true);
     title->setFont(tf);
-    sub = new QLabel("Mathe-Notizblock – womit willst du weitermachen?", this);
+    sub = new QLabel(this);
+    sub->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     outer->addWidget(title);
     outer->addWidget(sub);
 
     auto *btns = new QHBoxLayout;
-    newBtn = new QPushButton("＋  Neues Dokument   (n)", this);
-    openBtn = new QPushButton("Öffnen …   (o)", this);
+    btns->setSpacing(10);
+    newBtn = new QPushButton("Neues Dokument", this);
+    openBtn = new QPushButton("Öffnen …", this);
     dirBtn = new QPushButton(this);
     for (auto *b : {newBtn, openBtn, dirBtn}) {
         b->setCursor(Qt::PointingHandCursor);
@@ -154,67 +180,96 @@ StartScreen::StartScreen(QWidget *parent) : QWidget(parent) {
         btns->addWidget(b);
     }
     btns->addStretch();
-    outer->addSpacing(6);
+    outer->addSpacing(8);
     outer->addLayout(btns);
-    outer->addSpacing(10);
+    outer->addSpacing(12);
     connect(newBtn, &QPushButton::clicked, this, [this] { if (onNew) onNew(); });
     connect(openBtn, &QPushButton::clicked, this, [this] { if (onOpenDialog) onOpenDialog(); });
     connect(dirBtn, &QPushButton::clicked, this, [this] { if (onChooseDir) onChooseDir(); });
 
     auto *cols = new QHBoxLayout;
-    cols->setSpacing(28);
+    cols->setSpacing(16);
+    int n = 0;
     auto column = [&](QLabel *&head, QListWidget *&list, const QString &text) {
-        auto *v = new QVBoxLayout;
-        head = new QLabel(text, this);
+        auto *card = cards[n++] = new QFrame(this);
+        card->setObjectName("card");
+        auto *v = new QVBoxLayout(card);
+        v->setContentsMargins(12, 12, 8, 8);
+        head = new QLabel(text, card);
+        head->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        head->setIndent(6);
         QFont hf = font();
         hf.setBold(true);
-        hf.setPointSizeF(hf.pointSizeF() * 1.1);
         head->setFont(hf);
-        list = new QListWidget(this);
+        list = new QListWidget(card);
         list->setItemDelegate(new ItemDelegate(&thm, list));
         list->setFrameShape(QFrame::NoFrame);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         list->installEventFilter(this);
         connect(list, &QListWidget::itemActivated, this, [this](QListWidgetItem *it) { activate(it); });
         connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem *it) { activate(it); });
+        connect(list, &QListWidget::currentRowChanged, this, [this] { update(); }); // Figur schaut mit
         v->addWidget(head);
         v->addWidget(list, 1);
-        cols->addLayout(v, 1);
+        cols->addWidget(card, 1);
     };
     column(recentHead, recent, "Zuletzt bearbeitet");
     column(filesHead, files, "Dateien");
     outer->addLayout(cols, 1);
 
-    hint = new QLabel("j k / ↑ ↓ wählen · Enter öffnen · Tab / ← → Spalte · Backspace Ordner hoch · "
-                      "1–9 zuletzt bearbeitete · n neu · o öffnen · f Arbeitsordner · w Arbeitsordner = dieser Ordner · "
-                      "Entf aus Liste · q beenden", this);
-    hint->setWordWrap(true);
+    hint = new ui::KeyHints({{"n", "neu"}, {"o", "Datei suchen"}, {"j k", "wählen"}, {"Enter", "öffnen"}, {"Tab", "Spalte"},
+                             {"1–9", "zuletzt bearbeitet"}, {"⌫", "Ordner hoch"}, {"f", "Arbeitsordner wählen"},
+                             {"w", "diesen Ordner nehmen"}, {"Entf", "aus Liste"}, {"q", "beenden"}}, *thm, this);
+    outer->addSpacing(8);
     outer->addWidget(hint);
 }
 
 void StartScreen::setTheme(const Theme &t) {
     thm = &t;
-    QPalette pal = palette();
-    pal.setColor(QPalette::Window, t.bg);
-    setPalette(pal);
-    QString btn = QString("QPushButton{background:%1;color:%2;border:none;border-radius:6px;padding:9px 18px;}"
-                          "QPushButton:hover{background:%3;}")
-                      .arg(t.statusBg.name(), t.fg.name(), t.sel.name());
-    newBtn->setStyleSheet(QString("QPushButton{background:%1;color:%2;border:none;border-radius:6px;padding:9px 18px;"
-                                  "font-weight:bold;} QPushButton:hover{background:%3;}")
-                              .arg(t.accent.name(), t.light ? "#ffffff" : t.bg.name(), t.accent.lighter(115).name()));
-    openBtn->setStyleSheet(btn);
-    dirBtn->setStyleSheet(btn);
+    auto btn = [&t](const QColor &bg, const QColor &fg, const QColor &border, const QColor &hover) {
+        return QString("QPushButton{background:%1;color:%2;border:1px solid %3;border-radius:8px;padding:8px 16px;}"
+                       "QPushButton:hover{background:%4;}")
+            .arg(bg.name(), fg.name(), border.name(), hover.name());
+    };
+    newBtn->setStyleSheet(btn(t.accent, t.on(t.accent), t.accent, Theme::mix(t.accent, t.fg, 0.12)) +
+                          "QPushButton{font-weight:bold;}");
+    for (auto *b : {openBtn, dirBtn}) b->setStyleSheet(btn(t.raised(), t.fg, t.line(), t.sel));
     title->setStyleSheet("color:" + t.fg.name() + ";");
-    for (auto *l : {sub, hint}) l->setStyleSheet("color:" + t.hint.name() + ";");
+    sub->setStyleSheet("color:" + t.hint.name() + ";");
+    hint->setTheme(t);
     for (auto *l : {recentHead, filesHead}) l->setStyleSheet("color:" + t.gutterCur.name() + ";");
-    for (auto *l : {recent, files})
-        l->setStyleSheet(QString("QListWidget{background:%1;color:%2;outline:none;}"
-                                 "QScrollBar:vertical{background:%1;width:8px;}"
-                                 "QScrollBar::handle:vertical{background:%3;border-radius:4px;min-height:30px;}"
-                                 "QScrollBar::add-line,QScrollBar::sub-line{height:0;}")
-                             .arg(t.bg.name(), t.fg.name(), t.statusBg.darker(t.light ? 115 : 70).name()));
+    QColor card = Theme::mix(t.bg, t.statusBg, 0.55);
+    for (auto *c : cards)
+        c->setStyleSheet(QString("QFrame#card{background:rgba(%1,%2,%3,225);border:1px solid %4;border-radius:12px;}"
+                                 "QListWidget{background:transparent;outline:none;}")
+                             .arg(card.red()).arg(card.green()).arg(card.blue()).arg(t.line().name()) + t.baseSheet());
     update();
+}
+
+void StartScreen::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillRect(rect(), thm->bg);
+    p.setFont(font());
+    decor::paintBackdrop(p, *thm, rect());
+    if (thm->decor != Decor::None) {
+        // hinter den Tastenhinweisen ruhiger, damit sie lesbar bleiben
+        QColor veil = thm->bg;
+        veil.setAlphaF(0.7);
+        p.fillRect(QRect(0, hint->y() - 6, width(), height()), veil);
+    }
+    // Figur sitzt auf der rechten Karte und schaut auf den gewählten Eintrag
+    double bottom = cards[1]->y() + 1, s = std::min(120.0, bottom - 8);
+    if (dirBtn->geometry().right() > width() - 32 - s - 16) s = std::min(s, dirBtn->y() - 14.0), bottom = dirBtn->y() - 6;
+    if (thm->decor == Decor::EightBit) bottom += s * 0.18; // steht sonst in der Luft
+    QListWidget *list = files->hasFocus() ? files : recent;
+    decor::State st;
+    st.awake = true;
+    st.step = std::max(0, list->currentRow());
+    if (auto *it = list->currentItem())
+        st.look = list->mapTo(this, list->visualItemRect(it).center());
+    decor::paintFigureIn(p, *thm, QRectF(width() - 32 - s - 10, bottom - s, s, s), st);
 }
 
 void StartScreen::refresh() {
@@ -224,8 +279,8 @@ void StartScreen::refresh() {
         QFileInfo fi(p);
         auto *it = new QListWidgetItem(fi.fileName(), recent);
         it->setData(PathRole, fi.absoluteFilePath());
-        QString num = ++n <= 9 ? QString("%1 · ").arg(n) : QString();
-        it->setData(DetailRole, num + homeShort(fi.absolutePath()) + " · " + when(fi.lastModified()));
+        if (++n <= 9) it->setData(NumRole, QString::number(n));
+        it->setData(DetailRole, homeShort(fi.absolutePath()) + " · " + when(fi.lastModified()));
     }
     if (recent->count() == 0) {
         auto *it = new QListWidgetItem("Noch nichts bearbeitet", recent);
@@ -233,7 +288,7 @@ void StartScreen::refresh() {
         it->setFlags(Qt::NoItemFlags);
     }
     QString ws = workspace();
-    dirBtn->setText(ws.isEmpty() ? "Arbeitsordner wählen …   (f)" : "Arbeitsordner: " + homeShort(ws) + "   (f)");
+    dirBtn->setText(ws.isEmpty() ? "Arbeitsordner wählen …" : "Ordner: " + QFileInfo(ws).fileName());
     sub->setText(ws.isEmpty() ? "Mathe-Notizblock – womit willst du weitermachen?"
                               : "Mathe-Notizblock – neue Dateien landen in " + homeShort(ws));
     QString d = ws.isEmpty() ? QSettings().value("browseDir").toString() : ws;
@@ -248,7 +303,7 @@ void StartScreen::refresh() {
 void StartScreen::setDir(const QString &d) {
     dir = QDir(d).absolutePath();
     QSettings().setValue("browseDir", dir);
-    filesHead->setText((dir == workspace() ? "Arbeitsordner   " : "Dateien   ") + homeShort(dir));
+    filesHead->setText((dir == workspace() ? "Arbeitsordner  ·  " : "Dateien  ·  ") + homeShort(dir));
     fillFiles();
 }
 

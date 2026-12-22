@@ -445,7 +445,7 @@ int main(int argc, char **argv) {
         printf("%s Maus ziehen + Strg+C -> \"%s\"\n", ok ? "ok  " : "FAIL", cb->text().toUtf8().constData());
     }
 
-    for (const char *t : {"Weiß", "Karopapier", "Tafel"}) {
+    for (const char *t : {"Weiß", "Karopapier", "Tafel", "Synthwave", "Weltraum", "Matrix", "8-Bit", "Badeente", "Katze"}) {
         Editor::Settings s = e.settings(); s.theme = QString::fromUtf8(t); e.setSettings(s);
         e.setText("Hochzahlen\n2^(3)+4 = 12..\n2^(3+4) = 128..\n(1)/(4)+1 = (5)/(4)..\nx^(2)=16 | √\nx=4..");
         keys(e, "G");

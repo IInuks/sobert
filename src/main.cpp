@@ -4,9 +4,10 @@
 #include "charmenu.h"
 #include "editor.h"
 #include "startscreen.h"
+#include "ui.h"
 
+#include <QActionGroup>
 #include <QApplication>
-#include <QCheckBox>
 #include <QCloseEvent>
 #include <QLabel>
 #include <QSettings>
@@ -16,15 +17,19 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QLibraryInfo>
 #include <QLineEdit>
 #include <QFileInfo>
 #include <QKeyEvent>
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScreen>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTextBrowser>
+#include <QTranslator>
 #include <QVBoxLayout>
 
 // ---------- Hilfe ----------
@@ -130,7 +135,7 @@ static QString commandsHtml() {
         {":zeichen", "Sonderzeichen-Menü"},
         {":roh", "Mathe-Ansicht ↔ Rohtext (wie F2)"},
         {":bruch", "Bruch einsetzen (wie Strg+B)"},
-        {":thema  :thema weiß", "nächstes Farbthema / bestimmtes Thema (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia)"},
+        {":thema  :thema weiß", "nächstes Farbthema / bestimmtes Thema (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia, Synthwave, Weltraum, Matrix, 8-Bit, Badeente, Katze)"},
         {":einstellungen  :set", "Einstellungen (wie Strg+,)"},
         {":hilfe", "diese Hilfe"},
         {"↑ ↓", "frühere Befehle"},
@@ -272,18 +277,20 @@ public:
         setStyleSheet(t.dialogSheet());
         auto *lay = new QVBoxLayout(this);
         tabs = new QTabWidget(this);
-        QString codeColor = t.light ? t.accent.name() : t.gutterCur.name(), hint = t.hint.name();
-        auto add = [this, codeColor, hint](const QString &title, const QString &html) {
+        QString codeColor = t.light ? t.accent.name() : t.gutterCur.name(), head = t.link().name();
+        auto add = [this, codeColor, head](const QString &title, const QString &html) {
             auto *b = new QTextBrowser(tabs);
-            b->document()->setDefaultStyleSheet("code{font-family:monospace;color:" + codeColor + ";}");
-            b->setHtml(html + "<p style='color:" + hint + "'>Tab / Shift+Tab bzw. h l: Reiter wechseln · j k: scrollen · Esc / q: schließen</p>");
+            b->document()->setDefaultStyleSheet("code{font-family:monospace;color:" + codeColor + ";} h3{color:" + head + ";}");
+            b->setHtml(html);
             b->installEventFilter(this);
             tabs->addTab(b, title);
         };
         add("Tastenkürzel", keysHtml());
         add("Mathe", mathHtml());
         add("Befehle", commandsHtml());
-        lay->addWidget(tabs);
+        lay->addWidget(tabs, 1);
+        lay->addSpacing(4);
+        lay->addWidget(new ui::KeyHints({{"Tab", "nächster Reiter"}, {"h l", "Reiter"}, {"j k", "scrollen"}, {"Esc", "schließen"}}, t, this));
     }
 
 protected:
@@ -310,117 +317,134 @@ private:
 
 // ---------- Einstellungen ----------
 
-// Auswahl mit ← → / h l / Leertaste / Klick (j k bleiben für die Liste)
-class ChoiceLabel : public QLabel {
-public:
-    std::function<void(int dir)> onStep;
-    explicit ChoiceLabel(QWidget *p) : QLabel(p) { setObjectName("choice"); setFocusPolicy(Qt::StrongFocus); }
-protected:
-    void keyPressEvent(QKeyEvent *e) override {
-        switch (e->key()) {
-        case Qt::Key_Left: case Qt::Key_H: onStep(-1); return;
-        case Qt::Key_Right: case Qt::Key_L: case Qt::Key_Space: onStep(1); return;
-        default: e->ignore();
-        }
-    }
-    void mousePressEvent(QMouseEvent *) override { setFocus(); onStep(1); }
-};
-
 class SettingsDialog : public QDialog {
 public:
     SettingsDialog(QWidget *parent, Editor *ed) : QDialog(parent), ed(ed) {
         setWindowTitle("Einstellungen");
-        setStyleSheet(themeByName(ed->settings().theme).dialogSheet());
-        auto *lay = new QVBoxLayout(this);
-        Editor::Settings c = ed->settings();
-        auto *th = new ChoiceLabel(this);
-        auto showTheme = [this, th] {
-            th->setText("Farbthema:   ◀  " + this->ed->settings().theme + "  ▶      (← → wechselt)");
-            setStyleSheet(themeByName(this->ed->settings().theme).dialogSheet());
-        };
-        th->onStep = [this, showTheme](int dir) {
-            Editor::Settings s = this->ed->settings();
-            int n = int(themes().size());
-            s.theme = themes()[(themeIndex(s.theme) + dir + n) % n].name;
-            this->ed->setSettings(s);
-            emit this->ed->settingsChanged();
-            showTheme();
-        };
-        showTheme();
-        lay->addWidget(th);
-        boxes.push_back(th);
-        add(lay, "Bruch-Vorschlag beim Tippen von /   (Tab macht den Bruch)", &Editor::Settings::autoFrac, c);
-        add(lay, "Jedes a/b sofort als Bruch zeigen   (ohne Tab)", &Editor::Settings::allSlashFrac, c);
-        add(lay, "Zeile mit dem Cursor auch als Mathe zeigen", &Editor::Settings::liveCursor, c);
-        add(lay, "Rechenergebnisse vorschlagen   (1+1= → 2)", &Editor::Settings::suggestions, c);
-        add(lay, "= Enter fasst zusammen   (1+4+6=11 → 11=11)", &Editor::Settings::simplify, c);
-        add(lay, "Relative Zeilennummern   (für 5j, 3dd …)", &Editor::Settings::relNumbers, c);
-        add(lay, "Klammern automatisch schließen   ( → ()", &Editor::Settings::autoClose, c);
-        add(lay, "Winkel in Grad   (aus = Bogenmaß)   sin(30) = 0.5", &Editor::Settings::degrees, c);
-        add(lay, "^ öffnet eine Hochzahl zum Reinschreiben   (2^3 Leertaste +4 → 2³+4)", &Editor::Settings::expMode, c);
-        add(lay, "Leertaste springt aus Bruch und Hochzahl heraus", &Editor::Settings::spaceExit, c);
-        add(lay, "Im Einfügemodus starten   (geöffnete Datei: neue Zeile am Ende)", &Editor::Settings::startInsert, c);
-        add(lay, "Falsche Gleichung: richtige Variante vorschlagen   (3=4 → 3+1=4, Strg+↑↓ blättert)",
-            &Editor::Settings::fixSuggest, c);
-        add(lay, "Alt+↑↓ bietet nur doppelt unterstrichene Ergebnisse an   (aus = alle Ergebnisse)",
-            &Editor::Settings::jumpMarked, c);
-        add(lay, "+- tippen schlägt ± vor   (Tab)", &Editor::Settings::pmOffer, c);
-        add(lay, "± in der Rechnung: = Enter schlägt zwei Zeilen vor   (eine mit +, eine mit −)",
-            &Editor::Settings::pmSplit, c);
-        add(lay, "Ergebnisse live nachrechnen   (a=2 → a=4: 1+a=3 darunter wird 1+a=5, Umformungen auch)",
-            &Editor::Settings::liveUpdate, c);
-        auto *dec = new ChoiceLabel(this);
-        auto showDec = [this, dec] {
-            int n = this->ed->settings().decimals;
-            dec->setText(QString("Nachkommastellen:   ◀  %1  ▶      (√2 = %2)")
-                             .arg(n).arg(math::formatApprox(std::sqrt(2.0), {})));
-        };
-        dec->onStep = [this, showDec](int dir) {
-            Editor::Settings s = this->ed->settings();
-            s.decimals = std::clamp(s.decimals + dir, 0, 12);
-            this->ed->setSettings(s);
-            emit this->ed->settingsChanged();
-            showDec();
-        };
-        showDec();
-        lay->addWidget(dec);
-        boxes.push_back(dec);
-        lay->addWidget(new QLabel("j k / ↑ ↓ = wählen · Leertaste = umschalten · Esc / Enter = schließen", this));
-        boxes.front()->setFocus();
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(14, 12, 8, 12);
+        scroll = new QScrollArea(this);
+        scroll->setWidgetResizable(true);
+        scroll->setFocusPolicy(Qt::NoFocus);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        page = new QWidget;
+        page->setObjectName("page");
+        lay = new QVBoxLayout(page);
+        lay->setContentsMargins(0, 0, 8, 0);
+        lay->setSpacing(1);
+        using S = Editor::Settings;
+
+        section("Aussehen");
+        auto *picker = new ui::ThemePicker(&thm, page);
+        picker->onPick = [this](int k) { change([k](S &s) { s.theme = themes()[k].name; }); };
+        addRow(picker);
+        add("Relative Zeilennummern", "praktisch für 5j, 3dd …", &S::relNumbers);
+        add("Cursor-Zeile auch als Mathe zeigen", "aus = in der Zeile steht Rohtext", &S::liveCursor);
+
+        section("Schreiben");
+        add("Im Einfügemodus starten", "geöffnete Datei: neue Zeile am Ende", &S::startInsert);
+        add("Klammern automatisch schließen", "( → ()", &S::autoClose);
+        add("Bruch vorschlagen beim Tippen von /", "3/ und Tab macht den Bruch", &S::autoFrac);
+        add("Jedes a/b sofort als Bruch zeigen", "ohne Tab", &S::allSlashFrac);
+        add("^ öffnet eine Hochzahl", "2^3 Leertaste +4 → 2³+4", &S::expMode);
+        add("Leertaste springt aus Bruch und Hochzahl heraus", {}, &S::spaceExit);
+
+        section("Vorschläge");
+        add("Rechenergebnisse vorschlagen", "1+1= → 2", &S::suggestions);
+        add("= Enter fasst zusammen", "1+4+6=11 → 11=11", &S::simplify);
+        add("Falsche Gleichung: richtige Variante vorschlagen", "3=4 → 3+1=4, Strg+↑↓ blättert", &S::fixSuggest);
+        add("+- schlägt ± vor", "Tab übernimmt", &S::pmOffer);
+        add("± rechnet zwei Zeilen aus", "= Enter schlägt eine mit + und eine mit − vor", &S::pmSplit);
+        add("Alt+↑↓ nur für doppelt unterstrichene Ergebnisse", "aus = alle Ergebnisse", &S::jumpMarked);
+
+        section("Rechnen");
+        add("Winkel in Grad", "sin(30) = 0.5, aus = Bogenmaß", &S::degrees);
+        add("Ergebnisse live nachrechnen", "a=2 → a=4: 1+a=3 darunter wird 1+a=5, Umformungen auch", &S::liveUpdate);
+        auto *dec = new ui::StepRow("Nachkommastellen", &thm, page);
+        dec->value = [this] { return QString::number(this->ed->settings().decimals); };
+        dec->detail = [] { return "√2 = " + math::formatApprox(std::sqrt(2.0), {}); };
+        dec->onStep = [this](int dir) { change([dir](S &s) { s.decimals = std::clamp(s.decimals + dir, 0, 12); }); };
+        addRow(dec);
+        lay->addStretch();
+
+        scroll->setWidget(page);
+        outer->addWidget(scroll, 1);
+        hints = new ui::KeyHints({{"j k", "wählen"}, {"Leertaste", "umschalten"}, {"← →", "Thema / Wert ändern"},
+                                  {"Esc", "schließen"}}, *thm, this);
+        outer->addSpacing(4);
+        outer->addWidget(hints);
+        applyTheme();
+        int maxH = screen() ? screen()->availableGeometry().height() - 80 : 720;
+        resize(640, std::min(720, maxH));
+        rows.front()->setFocus();
     }
 
 protected:
     void keyPressEvent(QKeyEvent *e) override {
-        int i = focusIndex();
         switch (e->key()) {
-        case Qt::Key_J: case Qt::Key_Down: boxes[(i + 1) % boxes.size()]->setFocus(); return;
-        case Qt::Key_K: case Qt::Key_Up: boxes[(i + boxes.size() - 1) % boxes.size()]->setFocus(); return;
         case Qt::Key_Return: case Qt::Key_Enter: case Qt::Key_Q: accept(); return;
         default: QDialog::keyPressEvent(e);
         }
     }
+    // vor der Rollfläche, die sonst ↑ ↓ selbst nimmt
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::KeyPress) {
+            int n = int(rows.size()), i = int(std::find(rows.begin(), rows.end(), o) - rows.begin());
+            switch (static_cast<QKeyEvent *>(e)->key()) {
+            case Qt::Key_J: case Qt::Key_Down: go((i + 1) % n); return true;
+            case Qt::Key_K: case Qt::Key_Up: go((i + n - 1) % n); return true;
+            default: break;
+            }
+        } else if (e->type() == QEvent::FocusIn) {
+            scroll->ensureWidgetVisible(static_cast<QWidget *>(o), 0, 40);
+        }
+        return QDialog::eventFilter(o, e);
+    }
 
 private:
     Editor *ed;
-    std::vector<QWidget *> boxes;
+    const Theme *thm = &themes().front();
+    QScrollArea *scroll;
+    QWidget *page;
+    QVBoxLayout *lay;
+    ui::KeyHints *hints = nullptr;
+    std::vector<QWidget *> rows;
 
-    int focusIndex() const {
-        for (size_t k = 0; k < boxes.size(); ++k)
-            if (boxes[k]->hasFocus()) return int(k);
-        return 0;
+    void go(int i) { rows[i]->setFocus(Qt::TabFocusReason); }
+
+    void applyTheme() {
+        thm = &themeByName(ed->settings().theme);
+        setStyleSheet(thm->dialogSheet() + "QLabel#section{color:" + thm->link().name() + ";font-weight:bold;}");
+        hints->setTheme(*thm);
+        for (auto *r : rows) r->update();
     }
 
-    void add(QVBoxLayout *lay, const QString &text, bool Editor::Settings::*field, const Editor::Settings &c) {
-        auto *b = new QCheckBox(text, this);
-        b->setChecked(c.*field);
-        connect(b, &QCheckBox::toggled, this, [this, field](bool on) {
-            Editor::Settings s = ed->settings();
-            s.*field = on;
-            ed->setSettings(s);
-            emit ed->settingsChanged();
-        });
-        lay->addWidget(b);
-        boxes.push_back(b);
+    void change(const std::function<void(Editor::Settings &)> &f) {
+        Editor::Settings s = ed->settings();
+        f(s);
+        ed->setSettings(s);
+        emit ed->settingsChanged();
+        applyTheme();
+    }
+
+    void section(const QString &text) {
+        auto *l = new QLabel(text, page);
+        l->setObjectName("section");
+        l->setContentsMargins(12, rows.empty() ? 2 : 16, 0, 4);
+        lay->addWidget(l);
+    }
+
+    void addRow(QWidget *w) {
+        w->installEventFilter(this);
+        lay->addWidget(w);
+        rows.push_back(w);
+    }
+
+    void add(const QString &title, const QString &detail, bool Editor::Settings::*field) {
+        auto *b = new ui::SwitchRow(title, detail, &thm, page);
+        b->setChecked(ed->settings().*field);
+        connect(b, &QCheckBox::toggled, this, [this, field](bool on) { change([=](Editor::Settings &s) { s.*field = on; }); });
+        addRow(b);
     }
 
 public:
@@ -516,19 +540,21 @@ public:
 
         auto *view = menuBar()->addMenu("&Ansicht");
         view->addAction("Mathe ↔ Rohtext", QKeySequence(Qt::Key_F2), this, [this] { ed->toggleRaw(); });
-        view->addAction("Größer", QKeySequence("Ctrl++"), this, [this] { ed->zoom(1); });
-        view->addAction("Größer", QKeySequence("Ctrl+="), this, [this] { ed->zoom(1); });
+        view->addAction("Größer", this, [this] { ed->zoom(1); })->setShortcuts({QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")});
         view->addAction("Kleiner", QKeySequence("Ctrl+-"), this, [this] { ed->zoom(-1); });
         view->addSeparator();
         auto *themeMenu = view->addMenu("Farbthema");
+        themeGroup = new QActionGroup(this);
         for (auto &t : themes()) {
             QString name = t.name;
-            themeMenu->addAction(name, this, [this, name] {
+            auto *act = themeMenu->addAction(name, this, [this, name] {
                 Editor::Settings s = ed->settings();
                 s.theme = name;
                 ed->setSettings(s);
                 emit ed->settingsChanged();
             });
+            act->setCheckable(true);
+            themeGroup->addAction(act);
         }
         view->addAction("Einstellungen…", QKeySequence("Ctrl+,"), this, [this] { settings(); });
 
@@ -608,6 +634,7 @@ private:
     StartScreen *start;
     Editor *ed;
     QString path;
+    QActionGroup *themeGroup;
 
     void showEditor() {
         stack->setCurrentWidget(ed);
@@ -629,6 +656,7 @@ private:
         const Theme &t = themeByName(ed->settings().theme);
         setStyleSheet(t.menuSheet());
         start->setTheme(t);
+        for (auto *a : themeGroup->actions()) a->setChecked(a->text() == t.name);
     }
 
     // Arbeitsordner, sonst Home
@@ -754,7 +782,7 @@ private:
     }
 
     void charMenu() {
-        CharMenu m(this);
+        CharMenu m(this, themeByName(ed->settings().theme));
         if (m.exec() == QDialog::Accepted && m.chosen())
             ed->insertSnippet(m.chosen()->insert, m.chosen()->cursorBack);
         ed->setFocus();
@@ -778,6 +806,9 @@ int main(int argc, char **argv) {
     app.setApplicationName("sobert");
     app.setOrganizationName("sobert");
     app.setDesktopFileName("sobert");
+    // Qt-eigene Texte auf Deutsch: Strg statt Ctrl, Speichern/Verwerfen/Abbrechen
+    QTranslator de;
+    if (de.load("qtbase_de", QLibraryInfo::path(QLibraryInfo::TranslationsPath))) app.installTranslator(&de);
     {
         // Einstellungen vom alten Namen "notepad" übernehmen
         QSettings now, old("notepad", "notepad");

@@ -1,4 +1,5 @@
 #include "charmenu.h"
+#include "ui.h"
 
 #include <QKeyEvent>
 #include <QLabel>
@@ -131,13 +132,15 @@ public:
     std::vector<const CharEntry *> shown;
     int sel = 0;
     std::function<void(const CharEntry *)> onPick;
-    static constexpr int cell = 46, cols = 10, headerH = 22;
+    std::function<void()> onSelect; // andere Auswahl: Name unten zeigen
+    const Theme *thm;
+    static constexpr int cell = 50, cols = 10, headerH = 28;
 
     struct Cell { QRect r; int idx; };
     std::vector<Cell> cellList;
     std::vector<std::pair<int, QString>> headers; // y, Text
 
-    explicit CharGrid(QWidget *p) : QWidget(p) { setMouseTracking(true); }
+    CharGrid(QWidget *p, const Theme &t) : QWidget(p), thm(&t) { setMouseTracking(true); }
 
     void setFilter(const QString &q) {
         shown.clear();
@@ -149,7 +152,7 @@ public:
                 if (e.group.toLower().contains(needle)) shown.push_back(&e);
         sel = 0;
         relayout();
-        update();
+        changed();
     }
 
     void relayout() {
@@ -186,7 +189,12 @@ public:
             }
             if (best >= 0) sel = best;
         }
+        changed();
+    }
+
+    void changed() {
         update();
+        if (onSelect) onSelect();
     }
 
     QRect selRect() const { return shown.empty() ? QRect() : cellList[sel].r; }
@@ -198,22 +206,26 @@ public:
         hf.setPointSizeF(font().pointSizeF() * 0.85);
         for (auto &[y, t] : headers) {
             p.setFont(hf);
-            p.setPen(QColor("#8b93a1"));
+            p.setPen(thm->link());
             p.drawText(QRect(2, y, width(), headerH), Qt::AlignVCenter, t);
         }
         QFont cf = font();
         cf.setPointSizeF(font().pointSizeF() * 1.25);
         for (auto &s : cellList) {
             bool on = s.idx == sel;
-            p.setPen(Qt::NoPen);
-            p.setBrush(on ? QColor("#3d5a80") : QColor("#2a2d34"));
-            p.drawRoundedRect(s.r, 6, 6);
-            p.setFont(cf);
-            p.setPen(QColor("#e6e6e6"));
+            p.setPen(on ? QPen(Qt::NoPen) : QPen(thm->line(), 1));
+            p.setBrush(on ? thm->accent : thm->raised());
+            p.drawRoundedRect(QRectF(s.r).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+            // lange Namen (cos⁻¹) kleiner, damit Rand bleibt
+            QFont f = cf;
+            double tw = QFontMetricsF(cf).horizontalAdvance(shown[s.idx]->show), room = s.r.width() - 10;
+            if (tw > room) f.setPointSizeF(cf.pointSizeF() * room / tw);
+            p.setFont(f);
+            p.setPen(on ? thm->on(thm->accent) : thm->fg);
             p.drawText(s.r, Qt::AlignCenter, shown[s.idx]->show);
         }
         if (shown.empty()) {
-            p.setPen(QColor("#8b93a1"));
+            p.setPen(thm->hint);
             p.drawText(rect(), Qt::AlignCenter, "Nichts gefunden");
         }
     }
@@ -222,8 +234,7 @@ public:
         for (auto &s : cellList)
             if (s.r.contains(e->position().toPoint()) && sel != s.idx) {
                 sel = s.idx;
-                setToolTip(shown[sel]->names);
-                update();
+                changed();
             }
     }
 
@@ -235,26 +246,31 @@ public:
 
 // ---------- Dialog ----------
 
-CharMenu::CharMenu(QWidget *parent) : QDialog(parent) {
+CharMenu::CharMenu(QWidget *parent, const Theme &t) : QDialog(parent) {
     setWindowTitle("Sonderzeichen");
-    setStyleSheet("QDialog{background:#1e1f24;} QLineEdit{background:#2a2d34;color:#e6e6e6;"
-                  "border:1px solid #3d5a80;border-radius:4px;padding:5px;} QLabel{color:#8b93a1;}"
-                  "QScrollArea{border:none;background:#1e1f24;}");
+    setStyleSheet(t.dialogSheet() + "QLabel#info{color:" + t.hint.name() + ";}");
     auto *lay = new QVBoxLayout(this);
     search = new QLineEdit(this);
     search->setPlaceholderText("Suchen: wurzel, pi, ungleich, bruch …");
     lay->addWidget(search);
 
     auto *scroll = new QScrollArea(this);
-    grid = new CharGrid(scroll);
+    grid = new CharGrid(scroll, t);
     scroll->setWidget(grid);
     scroll->setWidgetResizable(false);
-    scroll->setMinimumSize(CharGrid::cols * CharGrid::cell + 24, 380);
-    scroll->viewport()->setStyleSheet("background:#1e1f24;");
+    scroll->setMinimumSize(CharGrid::cols * CharGrid::cell + 18, 400);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    scroll->viewport()->setAutoFillBackground(false);
+    grid->setAutoFillBackground(false);
     lay->addWidget(scroll);
 
-    auto *hint = new QLabel("Tippen = suchen · Pfeile = wählen · Tab/Enter = einfügen · Esc = schließen", this);
-    lay->addWidget(hint);
+    info = new QLabel(this);
+    info->setObjectName("info");
+    lay->addWidget(info);
+    lay->addWidget(new ui::KeyHints({{"abc", "suchen"}, {"← ↑ ↓ →", "wählen"}, {"Tab", "einfügen"}, {"Esc", "schließen"}}, t, this));
+    grid->onSelect = [this] {
+        info->setText(grid->shown.empty() ? QString() : grid->shown[grid->sel]->show + "   " + grid->shown[grid->sel]->names);
+    };
 
     grid->onPick = [this](const CharEntry *e) { pick(e); };
     grid->setFilter({});

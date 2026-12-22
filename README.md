@@ -15,7 +15,7 @@ ausgerechnet, Gleichungen löst du selbst.
 - `12..` hinter einem Ergebnis unterstreicht es doppelt, **Alt+↑↓** schlägt diese Ergebnisse in der aktuellen Zeile vor (Tab fügt ein)
 - Markieren mit der Maus oder **Umschalt+Pfeile**, **Strg+A/C/X/V** wie gewohnt (auch mit anderen Programmen)
 - Vim-Tasten (Normal-/Einfüge-/Auswahlmodus, `:w`, `:q`, `dd`, `ciw` …)
-- Startseite mit zuletzt bearbeiteten Dateien, Farbthemen (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia)
+- Startseite mit zuletzt bearbeiteten Dateien, Farbthemen (Dunkel, Weiß, Karopapier, Tafel, Nord, Sepia, Synthwave, Weltraum, Matrix, 8-Bit, Badeente, Katze – die letzten sechs mit Hintergrundbild und einer Figur, die beim Tippen mitmacht und sich bei falschen Gleichungen meldet)
 
 **F1** im Programm zeigt alle Tasten und Befehle.
 

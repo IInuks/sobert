@@ -7,8 +7,11 @@
 #include <QWidget>
 #include <functional>
 
+class QFrame;
 class QLabel;
 class QPushButton;
+
+namespace ui { class KeyHints; }
 
 class StartScreen : public QWidget {
 public:
@@ -33,10 +36,13 @@ public:
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
+    void paintEvent(QPaintEvent *) override;
 
 private:
     QListWidget *recent, *files;
-    QLabel *title, *sub, *recentHead, *filesHead, *hint;
+    QLabel *title, *sub, *recentHead, *filesHead;
+    ui::KeyHints *hint;
+    QFrame *cards[2];
     QPushButton *newBtn, *openBtn, *dirBtn;
     QString dir;
     const Theme *thm = &themes().front();

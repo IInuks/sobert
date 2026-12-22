@@ -1,11 +1,13 @@
 // Sonderzeichen-Menü: Suchfeld + Raster, komplett per Tastatur bedienbar.
 #pragma once
 
+#include "theme.h"
 #include <QDialog>
 #include <QString>
 #include <functional>
 #include <vector>
 
+class QLabel;
 class QLineEdit;
 class CharGrid;
 
@@ -22,7 +24,7 @@ const std::vector<CharEntry> &charEntries();
 class CharMenu : public QDialog {
     Q_OBJECT
 public:
-    explicit CharMenu(QWidget *parent = nullptr);
+    CharMenu(QWidget *parent, const Theme &t);
     const CharEntry *chosen() const { return result; }
 
 protected:
@@ -31,6 +33,7 @@ protected:
 private:
     QLineEdit *search;
     CharGrid *grid;
+    QLabel *info;
     const CharEntry *result = nullptr;
     std::function<void()> keepVisible;
     void pick(const CharEntry *e);
