@@ -65,6 +65,7 @@ struct Value {
     bool exact = true;
     Rational r;
     double d = 0;
+    bool decimal = false; // aus Kommazahlen berechnet: 0.3324 statt 123/370 zeigen
 };
 using Defs = std::map<QString, Value>; // Name ("a", "xl", "rp1") -> Wert
 
@@ -72,15 +73,21 @@ struct Style {
     bool spaced = false;    // "a + b = 7" statt "a+b=7"
     bool comma = false;     // Dezimalkomma statt Punkt
     bool fracParens = false; // Brüche als (a)/(b) ausgeben -> werden als echter Bruch gesetzt
+    bool decimal = false;   // Eingabe enthält Kommazahlen -> auch Ergebnisse als Kommazahl
+    bool division = false;  // Eingabe enthält / oder : -> x/2 darf neben Kommazahlen ein Bruch bleiben
 };
 
 NodeP parse(const QString &expr, QString *error = nullptr);
 std::optional<Poly> toPoly(const NodeP &n, const Defs &defs);
 std::optional<double> toDouble(const NodeP &n, const Defs &defs);
 
+// exakter Wert r des Ausdrucks n (Text text), merkt sich, ob Kommazahlen drin waren
+Value exactValue(Rational r, const NodeP &n, const QString &text, const Defs &defs);
+
 QString format(const Poly &p, const Style &st);
 QString formatNumber(Rational r, const Style &st);
-QString formatApprox(double v, const Style &st);
+QString formatApprox(double v, const Style &st); // 3.3333, 0.00003333, 6.022*10^(23)
+QString formatValue(const Value &v, const Style &st); // Wert einer Variablen
 Style detectStyle(const QString &text);
 QString formatComplex(std::complex<double> c, const Style &st); // 67+76i
 QString formatPolar(std::complex<double> c, const Style &st);   // 101.3163∠48.6013

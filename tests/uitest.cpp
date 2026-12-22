@@ -493,6 +493,30 @@ int main(int argc, char **argv) {
     keys(e, "+");
     key(e, Qt::Key_Up, Qt::ControlModifier); key(e, Qt::Key_Up, Qt::ControlModifier); key(e, Qt::Key_Tab);
     check(e, "Strg+↑↑ Tab: Wert von a", "a=4\n1+a=5\nx+5+4");
+    // Werte einsetzen, ohne dass sich die Rechnung ändert
+    reset(e); keys(e, "i(2-5)"); keys(e, "^2"); key(e, Qt::Key_Home);
+    for (int k = 0; k < 5; ++k) key(e, Qt::Key_Right);
+    key(e, Qt::Key_Tab);
+    check(e, "(2-5)^2: -3 bleibt geklammert", "(-3)^(2)");
+    e.setText("a=1/3\n6/a"); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "6/a mit Bruch: Klammern", "a=1/3\n6/((1)/(3))");
+    e.setText("a=1/3\n6*a"); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "6*a mit Bruch", "a=1/3\n6*(1)/(3)");
+    e.setText("a=2.54/1.21\na"); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "aus Kommazahlen kein krummer Bruch", "a=2.54/1.21\n2.0992");
+    // @ rechnet ungerundet weiter
+    e.setText("1/1234567=\n@1*1234567="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "@ mit kleinem Bruch", "1/1234567=\n@1*1234567=1");
+    e.setText("10/3=3.3333\n@1*3="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "@ nimmt 10/3 statt 3.3333", "10/3=3.3333\n@1*3=10");
+    e.setText("1.23/3.7=0.3324\n@1*2="); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "@ mit Kommazahlen: kein krummer Bruch", "1.23/3.7=0.3324\n@1*2=0.6649");
+    e.setText(QString::fromUtf8("a=√2\na*2=\n@2*1000000=\n@2^2-8=")); keys(e, "jjA"); key(e, Qt::Key_Tab);
+    key(e, Qt::Key_Escape); keys(e, "GA"); key(e, Qt::Key_Tab);
+    check(e, "@ auf Zeile mit Wurzel-Variable", QString::fromUtf8("a=√2\na*2=\n@2*1000000=2828427.1247\n@2^2-8=0"));
+    key(e, Qt::Key_Escape); e.setText("10/3="); keys(e, ":stellen 6"); key(e, Qt::Key_Return); keys(e, "A"); key(e, Qt::Key_Tab);
+    check(e, ":stellen 6", "10/3=3.333333");
+    key(e, Qt::Key_Escape); keys(e, ":stellen 4"); key(e, Qt::Key_Return);
     // Screenshot: ± geteilt, zweite Vorschlagszeile vor dem Tab
     e.setText(QString::fromUtf8("x=(4±2)/2=\nunten")); key(e, Qt::Key_Escape); keys(e, "ggA"); key(e, Qt::Key_Return);
     QApplication::processEvents();

@@ -1121,6 +1121,22 @@ void Editor::keyCmdline(QKeyEvent *e) {
     if (!t.isEmpty() && t[0].isPrint()) cmdline += t;
 }
 
+// Wert v an die Stelle [from, to) von s setzen: Klammern dazu, wo sich sonst die Rechnung
+// ändert: 6/a mit a=1/3 -> 6/((1)/(3)), a^2 mit a=-3 -> (-3)^2
+static QString fitValue(const QString &s, int from, int to, const QString &v) {
+    if (v.isEmpty()) return v;
+    int k = from - 1, n = to;
+    while (k >= 0 && s[k].isSpace()) --k;
+    while (n < s.size() && s[n].isSpace()) ++n;
+    const QChar before = k >= 0 ? s[k] : QChar(), after = n < s.size() ? s[n] : QChar();
+    const bool neg = v.startsWith('-') || v.startsWith(QChar(0x2212));
+    const bool product = v.contains('/') || v.contains('*') || v.contains('^');
+    bool wrap = neg && k >= 0 && !QString("(=|").contains(before);
+    if (product && k >= 0 && QString::fromUtf8("/:÷^√∛∜").contains(before)) wrap = true;
+    if ((neg || product) && n < s.size() && QString::fromUtf8("^²³°").contains(after)) wrap = true;
+    return wrap ? "(" + v + ")" : v;
+}
+
 void Editor::runCommand(const QString &raw) {
     QString c = raw.trimmed();
     if (c.isEmpty()) return;
@@ -1153,7 +1169,7 @@ void Editor::runCommand(const QString &raw) {
         if (!lines[row].isEmpty()) col = std::min(int(lines[row].size()), col + 1);
         setMode(Insert);
         modify();
-        insertText(val);
+        insertText(fitValue(lines[row], col, col, val));
         message(QString("Ergebnis von Zeile %1 eingefügt").arg(target + 1));
         return;
     }
@@ -1178,10 +1194,10 @@ void Editor::runCommand(const QString &raw) {
     else if (cmd == "h" || cmd == "help" || cmd == "hilfe") { if (onHelp) onHelp(); }
     else if (cmd == "raw" || cmd == "roh") toggleRaw();
     else if (cmd == "einstellungen" || cmd == "set" || cmd == "settings") { if (onSettings) onSettings(); }
-    else if (cmd == "stellen" || cmd.startsWith("stellen ")) {
+    else if (cmd == "stellen") {
         Settings s = cfg;
         bool ok = false;
-        int n = cmd.mid(7).trimmed().toInt(&ok);
+        int n = arg.toInt(&ok);
         if (ok) {
             s.decimals = std::clamp(n, 0, 12);
             setSettings(s);
@@ -1216,7 +1232,7 @@ void Editor::runCommand(const QString &raw) {
         math::Defs d = defsBefore(lines.size());
         QStringList parts;
         for (auto &[k, v] : d)
-            parts << QString(k) + "=" + (v.exact ? math::formatNumber(v.r, {}) : math::formatApprox(v.d, {}));
+            parts << QString(k) + "=" + math::formatValue(v, {});
         message(parts.isEmpty() ? "Keine Variablen definiert (z.B. a=10)" : parts.join("   "));
     }
     else message("Unbekannter Befehl: " + cmd + "   (F1 zeigt alle Befehle)", true);
@@ -1488,8 +1504,9 @@ std::vector<QString> Editor::lineErrors(int upTo) const {
     return out;
 }
 
-// Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt
-std::optional<QString> Editor::lineValue(int r, int depth) const {
+// Ergebnis einer Zeile: die letzte Seite, die sich zu einer Zahl ausrechnen lässt.
+// full: zum Weiterrechnen (@3), ohne jede Rundung; sonst so, wie man es hinschreiben würde.
+std::optional<QString> Editor::lineValue(int r, int depth, bool full) const {
     if (r < 0 || r >= lines.size() || depth > 6 || isComment(lines[r])) return std::nullopt;
     QString line = calcPart(lines[r]);
     int bar = line.indexOf('|');
@@ -1510,14 +1527,22 @@ std::optional<QString> Editor::lineValue(int r, int depth) const {
             // die Seite davor nehmen (ungerundet)
             if (k > 0 && QRegularExpression("^-?[0-9]+([.,][0-9]+)?$").match(part).hasMatch()) {
                 QString prev = math::closeBrackets(expandRefs(parts[k - 1].trimmed(), r, depth + 1));
-                if (auto pn = math::parse(prev); pn && !math::toPoly(pn, defs)) {
+                auto pn = math::parse(prev);
+                auto pp = math::toPoly(pn, defs);
+                // 10/3=3.3333: zum Weiterrechnen 10/3 nehmen
+                const bool exactPrev = full && pp && pp->isConstant() && !(pp->constantValue() == p->constantValue());
+                if (pn && (!pp || exactPrev)) {
                     auto pd = math::toDouble(pn, defs);
                     QString want = part;
                     want.replace(',', '.');
                     if (pd && math::formatApprox(*pd, math::Style{}) == want) continue;
                 }
             }
-            return math::formatNumber(p->constantValue(), st);
+            const math::Value v = math::exactValue(p->constantValue(), n, part, defs);
+            if (!full) return math::formatValue(v, st);
+            QString q = QString("(%1)/(%2)").arg(v.r.n).arg(v.r.d);
+            if (v.r.isInteger()) q = QString::number(v.r.n);
+            return v.decimal ? "1.0*" + q : q; // 1.0: mit Kommazahlen gerechnet, Ergebnis auch so zeigen
         }
         if (p) continue; // Variablen ohne Wert
         // nicht exakt (√2, sin 30 …): den Ausdruck selbst einsetzen, damit nichts gerundet wird
@@ -1526,7 +1551,11 @@ std::optional<QString> Editor::lineValue(int r, int depth) const {
             for (const QString &f : math::functionNames()) noFuncs.remove(f, Qt::CaseInsensitive);
             bool hasVars = std::any_of(noFuncs.begin(), noFuncs.end(),
                                        [](QChar c) { return c.isLetter() && c != QChar(0x03C0); });
-            return hasVars ? math::formatApprox(*d, st) : part;
+            if (!hasVars) return part;
+            if (!full) return math::formatApprox(*d, st);
+            // alle Stellen mitnehmen; exp(0) = 1 hält den Wert als gerundet gekennzeichnet
+            const QStringList me = QString::number(*d, 'e', 16).split('e');
+            return "exp(0)*" + me[0] + "*10^(" + QString::number(me[1].toInt()) + ")";
         }
     }
     return std::nullopt;
@@ -1551,7 +1580,7 @@ QString Editor::expandRefs(const QString &text, int r, int depth, QString *err) 
             int num = text.mid(j, k - j).toInt();
             target = rel ? r - num : num - 1;
         }
-        auto v = target == r ? std::nullopt : lineValue(target, depth + 1);
+        auto v = target == r ? std::nullopt : lineValue(target, depth + 1, true);
         if (v) {
             out += "(" + *v + ")";
         } else {
@@ -1651,7 +1680,7 @@ std::vector<QString> Editor::fixes() const {
         return {};
     math::Defs d = defsBefore(row);
     QString key = QString::number(row) + '\n' + line;
-    for (auto &[k, v] : d) key += '\n' + k + (v.exact ? math::formatNumber(v.r, {}) : QString::number(v.d, 'g', 17));
+    for (auto &[k, v] : d) key += '\n' + k + (v.exact ? QString("%1/%2").arg(v.r.n).arg(v.r.d) : QString::number(v.d, 'g', 17));
     if (key == fixKey) return fixList;
     fixKey = key;
     fixList.clear();
@@ -2026,6 +2055,7 @@ void Editor::pickResult(int dir, bool values) {
     } else {
         pickText = resultText(pickRow);
     }
+    pickText = fitValue(lines[row], col, col, pickText);
     message(QString("%1 aus Zeile %2  (%3 von %4)  ·  %5+↑↓ anderes  ·  Tab fügt ein  ·  Esc bricht ab")
                 .arg(values ? "Wert" : "Ergebnis").arg(pickRow + 1).arg(idx + 1).arg(hits.size())
                 .arg(values ? "Strg" : "Alt"));
@@ -2264,13 +2294,8 @@ std::optional<std::pair<int, QString>> Editor::tokenValue() const {
             if (auto d = math::toDouble(n, defsBefore(r))) return math::formatApprox(*d, math::Style{});
         return v;
     };
-    auto wrap = [&](int start, QString v) {
-        // negative Zahl hinter einem Rechenzeichen in Klammern: 2·(-4)
-        int k = start - 1;
-        while (k >= 0 && s[k] == ' ') --k;
-        if (v.startsWith('-') && k >= 0 && s[k] != '(' && s[k] != '=' && s[k] != '|') v = "(" + v + ")";
-        return std::make_pair(start, v);
-    };
+    // negative Zahl hinter einem Rechenzeichen in Klammern: 2·(-4)
+    auto wrap = [&](int start, const QString &v) { return std::make_pair(start, fitValue(s, start, col, v)); };
     // @2 / @-1 / @
     int k = col;
     while (k > 0 && s[k - 1].isDigit()) --k;
@@ -2308,7 +2333,7 @@ std::optional<std::pair<int, QString>> Editor::tokenValue() const {
     if (!s.left(start).contains('=') && s.mid(col).trimmed().startsWith('=')) return std::nullopt;
     math::Style st;
     st.fracParens = true;
-    QString v = it->second.exact ? math::formatNumber(it->second.r, st) : math::formatApprox(it->second.d, st);
+    QString v = math::formatValue(it->second, st);
     auto res = wrap(start, v);
     // "2a" heißt 2·a: ohne Malzeichen würde aus 2a mit a=2 "22"
     if (start >= 1) {
@@ -2365,15 +2390,17 @@ std::optional<std::pair<int, QString>> Editor::bracketValue() const {
     if (keepParens) return std::make_pair(open + 1, val + ")");
 
     // Ergebnis aus mehreren Teilen (3+4i, (1)/(2)) bleibt geklammert
-    bool compound = val.indexOf('+', 1) > 0 || val.indexOf('-', 1) > 0 || val.contains('/');
+    bool compound = val.indexOf('+', 1) > 0 || val.indexOf('-', 1) > 0 || val.contains('/') || val.contains('*');
     int k = start - 1;
     while (k >= 0 && s[k] == ' ') --k;
     QChar b = k >= 0 ? s[k] : QChar();
     bool afterOp = k >= 0 && b != '(' && b != '=' && b != '|';
-    if ((compound && afterOp) || (val.startsWith('-') && afterOp)) val = "(" + val + ")";
+    if (compound && afterOp) val = "(" + val + ")";
+    else val = fitValue(s, start, col, val);
     // 1(2+2) heißt 1·4: ohne Malzeichen würde daraus 14
     if (k == start - 1 && k >= 0 && (b.isLetterOrNumber() || b == ')' || b == '.' || b == ',' || b == QChar(0x00B2) || b == QChar(0x00B3)))
         val = "*" + val;
+    if (col < s.size() && s[col].isDigit()) val += "*"; // (1+2)3 -> 3*3, nicht 33
     return std::make_pair(start, val);
 }
 
@@ -2626,7 +2653,7 @@ void Editor::paintEvent(QPaintEvent *) {
     math::Defs d = defsBefore(row + 1);
     QStringList vars;
     for (auto &[k, v] : d)
-        vars << QString(k) + " = " + (v.exact ? math::formatNumber(v.r, {}) : math::formatApprox(v.d, {}));
+        vars << QString(k) + " = " + math::formatValue(v, {});
     auto chipW = [&](const QString &s) { return sfm.horizontalAdvance(s) + 14; };
     double room = rx - left, used = 0;
     int fit = 0;

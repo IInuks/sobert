@@ -141,7 +141,9 @@ static std::optional<Poly> div(const Poly &a, const Poly &b) {
 static std::optional<Poly> power(const Poly &base, const Poly &ex) {
     if (!ex.isConstant() || !ex.constantValue().isInteger()) return std::nullopt;
     long long n = ex.constantValue().n;
-    if (n > 64 || n < -64) return std::nullopt;
+    if (n > 1000 || n < -1000) return std::nullopt;
+    // (x+y)^64 nicht ausmultiplizieren: niemand will 65 Summanden mit Riesenzahlen
+    if (base.terms.size() > 1 && (n > 12 || n < -12)) return std::nullopt;
     Poly r = Poly::constant(Rational(1));
     for (long long i = 0; i < (n < 0 ? -n : n); ++i) r = mul(r, base);
     if (n < 0) return div(Poly::constant(Rational(1)), r);
@@ -330,24 +332,45 @@ struct Parser {
             return mk(Node::Root, index, rad);
         }
         if (c.isDigit() || ((c == '.' || c == ',') && i + 1 < s.size() && s[i + 1].isDigit())) {
-            long long num = 0, den = 1;
+            __int128 num = 0, den = 1;
             bool frac = false;
-            int digits = 0;
+            int digits = 0; // ohne führende Nullen
+            const int first = i;
+            // Tausendergruppe: genau ein Leerzeichen und genau drei Ziffern (10 000)
+            auto groupAt = [&](int p) {
+                if (p + 3 >= s.size() || !s[p].isSpace()) return false;
+                for (int k = 1; k <= 3; ++k)
+                    if (!s[p + k].isDigit()) return false;
+                return p + 4 >= s.size() || !s[p + 4].isDigit();
+            };
+            bool grouped = false;
             while (i < s.size()) {
                 QChar d = s[i];
                 if (d.isDigit()) {
+                    ++i;
+                    if (digits > 0 || d != '0') ++digits;
+                    if (frac && digits > 17) continue; // genauer rechnet hier nichts
                     num = num * 10 + d.digitValue();
                     if (frac) den *= 10;
-                    if (++digits > 17) { err = "Zahl zu lang"; return nullptr; }
-                    ++i;
+                    if (digits > 19 || den > (__int128)1000000000000000000LL) { err = "Zahl zu lang"; return nullptr; }
                 } else if ((d == '.' || d == ',') && !frac && i + 1 < s.size() && s[i + 1].isDigit()) {
                     frac = true;
+                    ++i;
+                } else if (!frac && s[first] != '0' && (grouped || i - first <= 3) && groupAt(i)) {
+                    grouped = true;
                     ++i;
                 } else {
                     break;
                 }
             }
-            return mkNum(Rational(num, den));
+            // "1 2+3": zwei Zahlen ohne Rechenzeichen sind ein Tippfehler, kein Malnehmen
+            int nx = i;
+            while (nx < s.size() && s[nx].isSpace()) ++nx;
+            if (nx > i && nx < s.size() && s[nx].isDigit()) {
+                err = "Zwischen zwei Zahlen fehlt ein Rechenzeichen";
+                return nullptr;
+            }
+            return mkNum(make(num, den));
         }
         if (c == PI) { ++i; return mk(Node::Pi); }
         if (c == ':' && i + 1 < s.size() && s[i + 1].isLetter() && s[i + 1] != PI) {
@@ -363,6 +386,16 @@ struct Parser {
             for (const QString &f : functionNames()) {
                 if (s.mid(i, f.size()).compare(f, Qt::CaseInsensitive) != 0) continue;
                 i += f.size();
+                // log2(8): die Ziffern direkt hinter log sind die Basis
+                NodeP logBase;
+                if (f == "log" && i < s.size() && s[i].isDigit()) {
+                    int e = i;
+                    while (e < s.size() && s[e].isDigit()) ++e;
+                    if (e < s.size() && s[e] == '(' && e - i <= 9) {
+                        logBase = mkNum(Rational(s.mid(i, e - i).toLongLong()));
+                        i = e;
+                    }
+                }
                 NodeP arg;
                 if (peek() == '(') arg = group(')');
                 else arg = power(); // sin 30°, ln x
@@ -370,6 +403,11 @@ struct Parser {
                 auto n = mk(Node::Func, arg);
                 n->func = f.toLower();
                 if (n->func == "sqrt") { n->kind = Node::Root; n->a = mkNum(Rational(2)); n->b = arg; }
+                if (logBase) {
+                    auto bn = mk(Node::Func, logBase);
+                    bn->func = n->func;
+                    return mk(Node::Div, n, bn);
+                }
                 return n;
             }
             QString w = readWord(true);
@@ -524,90 +562,159 @@ std::optional<Poly> toPoly(const NodeP &n, const Defs &defs) {
     }
 }
 
-std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
+// Gleitkommazahl mit Fehlerschranke: hebt sich beim + oder - alles bis auf Rundungsrauschen
+// weg, ist das Ergebnis genau 0. Sonst wäre 1/(√2·√2-2) = 2251799813685248.
+namespace {
+struct Approx {
+    double v = 0, e = 0;
+};
+}
+
+static const double EPS = 2.3e-16;
+
+// a+b, wobei Rundungsrauschen zu 0 wird. Nur wenn sich a und b wirklich wegheben: bei
+// sin(10^18)+1 ist der Fehler auch groß, das Ergebnis aber nicht 0.
+static double sum(double a, double b, double err) {
+    const double v = a + b;
+    return std::fabs(v) <= 8 * err && std::fabs(v) <= 1e-9 * (std::fabs(a) + std::fabs(b)) ? 0.0 : v;
+}
+
+static std::optional<Approx> approx(const NodeP &n, const Defs &defs) {
     if (!n) return std::nullopt;
-    auto ok = [](double v) -> std::optional<double> {
-        if (std::isfinite(v)) return v;
-        return std::nullopt;
+    auto ok = [](double v, double e) -> std::optional<Approx> {
+        if (!std::isfinite(v)) return std::nullopt;
+        return Approx{v, (std::isfinite(e) ? e : 0) + EPS * std::fabs(v)};
+    };
+    auto rational = [&](Rational r) -> std::optional<Approx> {
+        const long long lim = 1LL << 53;
+        if (r.isInteger() && r.n < lim && r.n > -lim) return Approx{double(r.n), 0};
+        return ok(r.toDouble(), 0);
     };
     if (needsResolve(n)) {
         NodeP r = resolve(n, defs);
         if (!r) return std::nullopt;
-        return toDouble(r, defs);
+        return approx(r, defs);
     }
     switch (n->kind) {
-    case Node::Num: return n->num.toDouble();
-    case Node::Pi: return M_PI;
+    case Node::Num: return rational(n->num);
+    case Node::Pi: return ok(M_PI, 0);
     case Node::Var: {
         auto it = defs.find(n->name);
         if (it == defs.end()) return std::nullopt;
-        return it->second.exact ? it->second.r.toDouble() : it->second.d;
+        return it->second.exact ? rational(it->second.r) : ok(it->second.d, 3 * EPS * std::fabs(it->second.d));
     }
     case Node::Neg: {
-        auto a = toDouble(n->a, defs);
+        auto a = approx(n->a, defs);
         if (!a) return std::nullopt;
-        return -*a;
+        return Approx{-a->v, a->e};
     }
     case Node::Deg: {
-        auto a = toDouble(n->a, defs);
+        auto a = approx(n->a, defs);
         if (!a) return std::nullopt;
-        return degrees() ? *a : *a * M_PI / 180.0;
+        if (degrees()) return a;
+        return ok(a->v * M_PI / 180.0, a->e * M_PI / 180.0);
     }
     case Node::Func: {
-        auto a = toDouble(n->a, defs);
+        auto a = approx(n->a, defs);
         if (!a) return std::nullopt;
-        double x = *a;
+        double x = a->v;
         const double toRad = degrees() ? M_PI / 180.0 : 1.0;
         const QString &f = n->func;
-        double r;
+        double r, slope = 1; // slope: wie stark ein Fehler in x durchschlägt
         auto trig = [&](double v) { // Rundungsrauschen weg: sin(180°) = 0
             return std::fabs(v) < 1e-12 ? 0.0 : v;
         };
-        if (f == "sin") r = trig(std::sin(x * toRad));
-        else if (f == "cos") r = trig(std::cos(x * toRad));
+        const double radErr = toRad * a->e + EPS * std::fabs(x * toRad);
+        auto unit = [&] { // 1.0000000000000002 aus √2·√2/2 ist 1
+            if (std::fabs(x) > 1 && std::fabs(x) - 1 <= 8 * a->e) x = x > 0 ? 1 : -1;
+            slope = 1 / std::sqrt(std::max(1 - x * x, 1e-15)) / toRad;
+            return x >= -1 && x <= 1;
+        };
+        // sin(10^18): schon die letzte Stelle des Winkels ist mehr als eine Umdrehung
+        if ((f == "sin" || f == "cos" || f == "tan" || f == "cot") && radErr > 1e-4) return std::nullopt;
+        if (f == "sin") return ok(trig(std::sin(x * toRad)), radErr);
+        else if (f == "cos") return ok(trig(std::cos(x * toRad)), radErr);
         else if (f == "tan") {
             double c = std::cos(x * toRad);
             if (std::fabs(c) < 1e-12) return std::nullopt; // tan(90°) gibt es nicht
             r = trig(std::sin(x * toRad) / c);
+            return ok(r, (1 + r * r) * radErr);
         } else if (f == "cot") {
             double sn = std::sin(x * toRad);
             if (std::fabs(sn) < 1e-12) return std::nullopt;
             r = trig(std::cos(x * toRad) / sn);
-        } else if (f == "arcsin" || f == "asin") { if (x < -1 || x > 1) return std::nullopt; r = std::asin(x) / toRad; }
-        else if (f == "arccos" || f == "acos") { if (x < -1 || x > 1) return std::nullopt; r = std::acos(x) / toRad; }
-        else if (f == "arctan" || f == "atan") r = std::atan(x) / toRad;
-        else if (f == "sinh") r = std::sinh(x);
-        else if (f == "cosh") r = std::cosh(x);
+            return ok(r, (1 + r * r) * radErr);
+        } else if (f == "arcsin" || f == "asin") { if (!unit()) return std::nullopt; r = std::asin(x) / toRad; }
+        else if (f == "arccos" || f == "acos") { if (!unit()) return std::nullopt; r = std::acos(x) / toRad; }
+        else if (f == "arctan" || f == "atan") { r = std::atan(x) / toRad; slope = 1 / toRad; }
+        else if (f == "sinh") { r = std::sinh(x); slope = std::cosh(x); }
+        else if (f == "cosh") { r = std::cosh(x); slope = std::fabs(std::sinh(x)); }
         else if (f == "tanh") r = std::tanh(x);
-        else if (f == "ln") { if (x <= 0) return std::nullopt; r = std::log(x); }
-        else if (f == "log" || f == "lg") { if (x <= 0) return std::nullopt; r = std::log10(x); }
-        else if (f == "exp") r = std::exp(x);
+        else if (f == "ln") { if (x <= 0) return std::nullopt; r = std::log(x); slope = 1 / x; }
+        else if (f == "log" || f == "lg") { if (x <= 0) return std::nullopt; r = std::log10(x); slope = 1 / x; }
+        else if (f == "exp") { r = std::exp(x); slope = r * (1 + std::fabs(x)); }
         else if (f == "abs") r = std::fabs(x);
         else return std::nullopt;
-        return ok(r);
+        return ok(r, slope * a->e);
     }
     default: break;
     }
-    auto a = toDouble(n->a, defs), b = toDouble(n->b, defs);
+    auto a = approx(n->a, defs), b = approx(n->b, defs);
     if (!a || !b) return std::nullopt;
+    const double av = std::fabs(a->v), bv = std::fabs(b->v);
     switch (n->kind) {
-    case Node::Add: return ok(*a + *b);
-    case Node::Sub: return ok(*a - *b);
-    case Node::Mul: return ok(*a * *b);
-    case Node::Div: if (*b == 0) return std::nullopt; return ok(*a / *b);
-    case Node::Pow: return ok(std::pow(*a, *b));
+    case Node::Add: return ok(sum(a->v, b->v, a->e + b->e), a->e + b->e);
+    case Node::Sub: return ok(sum(a->v, -b->v, a->e + b->e), a->e + b->e);
+    case Node::Mul: return ok(a->v * b->v, av * b->e + bv * a->e);
+    case Node::Div:
+        if (b->v == 0) return std::nullopt;
+        return ok(a->v / b->v, (a->e + av / bv * b->e) / bv);
+    case Node::Pow: {
+        double r = std::pow(a->v, b->v);
+        if (av == 0) return ok(r, 0);
+        double l = std::fabs(std::log(av));
+        return ok(r, std::fabs(r) * (bv * a->e / av + l * b->e + EPS * bv * l));
+    }
     case Node::Root: {
-        double k = *a, x = *b;
+        double k = a->v, x = b->v;
         if (k < 1) return std::nullopt;
-        if (x < 0) {
+        bool neg = x < 0;
+        if (neg) {
             bool oddInt = std::fabs(k - std::round(k)) < 1e-12 && (long long)std::round(k) % 2 == 1;
             if (!oddInt) return std::nullopt;
-            return ok(-std::pow(-x, 1.0 / k));
         }
-        return ok(std::pow(x, 1.0 / k));
+        double r = std::pow(bv, 1.0 / k);
+        return ok(neg ? -r : r, bv == 0 ? 0 : r * (b->e / (k * bv) + EPS));
     }
     default: return std::nullopt;
     }
+}
+
+std::optional<double> toDouble(const NodeP &n, const Defs &defs) {
+    auto a = approx(n, defs);
+    if (!a) return std::nullopt;
+    return a->v;
+}
+
+// Kommt im Ausdruck eine Variable vor, die aus Kommazahlen berechnet wurde?
+static bool usesDecimalVar(const NodeP &n, const Defs &defs) {
+    if (!n) return false;
+    auto isDec = [&](const QString &name) {
+        auto it = defs.find(name);
+        return it != defs.end() && it->second.decimal;
+    };
+    if (n->kind == Node::Var) return isDec(n->name);
+    if (n->kind == Node::Word) {
+        for (const QString &t : splitWord(n->name, n->func == "split" ? Defs{} : defs))
+            if (isDec(t)) return true;
+        return false;
+    }
+    return usesDecimalVar(n->a, defs) || usesDecimalVar(n->b, defs);
+}
+
+static bool hasDecimal(const QString &text) {
+    static const QRegularExpression re("\\d[.,]\\d");
+    return text.contains(re);
 }
 
 // ---------- Komplexe Zahlen: i (wenn nicht als Variable definiert) und r∠φ ----------
@@ -664,8 +771,12 @@ static std::optional<Cx> toComplex(const NodeP &n, const Defs &defs) {
     auto a = toComplex(n->a, defs), b = toComplex(n->b, defs);
     if (!a || !b) return std::nullopt;
     switch (n->kind) {
-    case Node::Add: return ok(*a + *b);
-    case Node::Sub: return ok(*a - *b);
+    case Node::Add: case Node::Sub: {
+        const Cx c = n->kind == Node::Add ? *b : -*b;
+        // Rundungsrauschen weg, wie bei approx()
+        return ok(Cx(sum(a->real(), c.real(), EPS * (std::fabs(a->real()) + std::fabs(c.real()))),
+                     sum(a->imag(), c.imag(), EPS * (std::fabs(a->imag()) + std::fabs(c.imag())))));
+    }
     case Node::Mul: return ok(*a * *b);
     case Node::Div: if (std::abs(*b) == 0) return std::nullopt; return ok(*a / *b);
     case Node::Pow: {
@@ -706,6 +817,10 @@ static bool hasNode(const NodeP &n, Node::Kind k, QChar var = QChar()) {
 
 // ---------- Ausgabe ----------
 
+static bool hasDivision(const QString &t) {
+    return t.contains('/') || t.contains(':') || t.contains(QChar(0x00F7));
+}
+
 Style detectStyle(const QString &text) {
     Style st;
     st.fracParens = true;
@@ -713,6 +828,8 @@ Style detectStyle(const QString &text) {
     st.spaced = t.contains(' ');
     for (int i = 1; i + 1 < t.size(); ++i)
         if (t[i] == ',' && t[i - 1].isDigit() && t[i + 1].isDigit()) st.comma = true;
+    st.decimal = hasDecimal(t);
+    st.division = hasDivision(t);
     return st;
 }
 
@@ -759,15 +876,51 @@ QString formatNumber(Rational r, const Style &st) {
     return decimalOrFraction(r.n, r.d, st);
 }
 
-QString formatApprox(double v, const Style &st) {
-    QString res = QString::number(v, 'f', decimals());
-    if (res.contains('.')) {
-        while (res.endsWith('0')) res.chop(1);
-        if (res.endsWith('.')) res.chop(1);
+static QString trimZeros(QString t) {
+    if (t.contains('.')) {
+        while (t.endsWith('0')) t.chop(1);
+        if (t.endsWith('.')) t.chop(1);
     }
-    if (res == "-0") res = "0";
+    return t == "-0" ? QString("0") : t;
+}
+
+// 6.022*10^(23): sehr große und sehr kleine Zahlen. Ausgeschrieben wären die hinteren
+// Ziffern erfunden (602200000000000094371840) oder es bliebe nur 0 übrig.
+static QString formatPower10(double v, const Style &st) {
+    const QStringList me = QString::number(v, 'e', std::max(decimals(), 4)).split('e');
+    QString m = trimZeros(me[0]);
+    if (st.comma) m.replace('.', ',');
+    const QString p = "10^(" + QString::number(me[1].toInt()) + ")";
+    return m == "1" ? p : m == "-1" ? "-" + p : m + "*" + p;
+}
+
+// v mit so vielen gültigen Ziffern statt Nachkommastellen (nur für |v| < 1)
+static QString formatSignificant(double v, int digits, const Style &st) {
+    const double av = std::fabs(v);
+    if (av < 1e-6) return formatPower10(v, st);
+    const int places = int(-std::floor(std::log10(av))) - 1 + std::max(digits, 1);
+    QString res = trimZeros(QString::number(v, 'f', places));
     if (st.comma) res.replace('.', ',');
     return res;
+}
+
+QString formatApprox(double v, const Style &st) {
+    if (std::fabs(v) >= 1e15) return formatPower10(v, st);
+    QString res = trimZeros(QString::number(v, 'f', decimals()));
+    // 1/30000 ist nicht 0 und 0.000141 nicht 0.0001: lieber mehr Nachkommastellen zeigen
+    if (v != 0 && std::fabs(v) < 1 && (res == "0" || (decimals() > 0 && std::fabs(res.toDouble() - v) > 0.1 * std::fabs(v))))
+        return formatSignificant(v, decimals(), st);
+    if (st.comma) res.replace('.', ',');
+    return res;
+}
+
+Value exactValue(Rational r, const NodeP &n, const QString &text, const Defs &defs) {
+    return Value{true, r, r.toDouble(), hasDecimal(text) || usesDecimalVar(n, defs)};
+}
+
+QString formatValue(const Value &v, const Style &st) {
+    if (!v.exact) return formatApprox(v.d, st);
+    return v.decimal && !terminates(v.r.d) ? formatApprox(v.r.toDouble(), st) : formatNumber(v.r, st);
 }
 
 static QString varPart(const Mono &m, bool positive) {
@@ -800,12 +953,24 @@ QString format(const Poly &p, const Style &st) {
         QString denVars = varPart(t.mono, false);
 
         QString body;
-        // Kommazahl-Koeffizient (3.87x statt 387x/100) oder riesiger Bruch -> als Zahl davor
-        bool decCoef = ad != 1 && ((ad % 10 == 0 && terminates(ad)) || uglyFraction(an, ad));
-        if (denVars.isEmpty() && (ad == 1 || numVars.isEmpty() || decCoef)) {
-            QString c = formatNumber(Rational(an, ad), st);
-            if (numVars.isEmpty()) body = c;
-            else body = (an == 1 && ad == 1) ? numVars : c + numVars;
+        // Kommazahl-Koeffizient (3.87x statt 387x/100) oder riesiger Bruch -> als Zahl davor.
+        // Mit Kommazahlen gerechnet: auch 3.75x statt 15x/4 und 0.3324x statt 123x/370,
+        // nur kleine Brüche (x/2, 10x/3) bleiben genau.
+        const bool fin = terminates(ad);
+        bool decCoef = ad != 1 && ((ad % 10 == 0 && fin) || uglyFraction(an, ad) ||
+                                   (st.decimal && (fin ? an != 1 || ad > 10 || !st.division : an > 99 || ad > 12)));
+        const Rational coef(an, ad);
+        if (numVars.isEmpty() && denVars.isEmpty()) {
+            body = decCoef && !fin ? formatApprox(coef.toDouble(), st) : formatNumber(coef, st);
+        } else if (decCoef || (ad == 1 && denVars.isEmpty())) {
+            // vor einer Variablen gültige Ziffern behalten: x/30000 ist nicht 0x
+            QString c = fin && ad < 1000000000000LL ? formatNumber(coef, st)
+                      : an < ad ? formatSignificant(coef.toDouble(), decimals(), st)
+                                : formatApprox(coef.toDouble(), st);
+            QString num = c == "1" && !numVars.isEmpty() ? numVars : c + numVars;
+            body = denVars.isEmpty() ? num
+                 : st.fracParens     ? "(" + num + ")/(" + denVars + ")"
+                                     : num + "/" + (factorCount(t.mono, false) > 1 ? "(" + denVars + ")" : denVars);
         } else {
             QString num = (an == 1 && !numVars.isEmpty()) ? numVars : QString::number(an) + numVars;
             QString den = (ad == 1 ? QString() : QString::number(ad)) + denVars;
@@ -898,8 +1063,7 @@ std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const S
     if (p && p->isConstant()) {
         Rational v = p->constantValue();
         // mit Kommazahlen gerechnet und kein endlicher Dezimalbruch (1.23/3.7) -> gerundet
-        static const QRegularExpression decIn("\\d[.,]\\d");
-        if (!terminates(v.d) && expr.contains(decIn)) return formatApprox(v.toDouble(), st);
+        if (!terminates(v.d) && (hasDecimal(expr) || usesDecimalVar(n, defs))) return formatApprox(v.toDouble(), st);
         QString res = formatNumber(v, st);
         auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
         if (bare(res) != bare(expr)) return res;
@@ -927,11 +1091,16 @@ std::optional<QString> evaluate(const QString &exprIn, const Defs &defs, const S
     if (p) return std::nullopt; // Variablen ohne Wert: nicht helfen
     auto d = toDouble(n, defs);
     if (!d) return std::nullopt;
-    return formatApprox(*d, st);
+    QString res = formatApprox(*d, st);
+    // "6.022*10^(23)=": steht schon ausgerechnet da
+    auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
+    if (res.contains('^') && bare(res) == bare(expr)) return std::nullopt;
+    return res;
 }
 
 QString formatComplex(std::complex<double> c, const Style &st) {
-    const double eps = 0.5 * std::pow(10.0, -decimals());
+    // sehr kleine Zahlen (0.00001i) nicht wegrunden, nur was gegen den anderen Teil verschwindet
+    const double eps = std::min(0.5 * std::pow(10.0, -decimals()), 1e-3 * std::abs(c));
     double re = std::fabs(c.real()) < eps ? 0 : c.real();
     double im = std::fabs(c.imag()) < eps ? 0 : c.imag();
     if (im == 0) return formatApprox(re, st);
@@ -984,10 +1153,7 @@ std::optional<std::pair<QString, Value>> definition(const QString &lineIn, const
         Value v;
         auto p = toPoly(n, defs);
         if (p && p->isConstant()) {
-            v.exact = true;
-            v.r = p->constantValue();
-            v.d = v.r.toDouble();
-            return std::make_pair(name, v);
+            return std::make_pair(name, exactValue(p->constantValue(), n, side, defs));
         }
         if (p) continue; // Variablen ohne Wert
         auto d = toDouble(n, defs);
@@ -1050,7 +1216,7 @@ static QString nodeText(const NodeP &n, const Style &st) {
     switch (n->kind) {
     case Node::Num: {
         QString t = formatNumber(n->num, st);
-        return t.contains('/') ? "(" + t + ")" : t;
+        return t.contains('/') || t.contains('^') ? "(" + t + ")" : t;
     }
     case Node::Var: return n->name.isEmpty() ? QString(n->var) : n->name;
     case Node::Word: return (n->func == "split" ? ":" : "") + n->name;
@@ -1105,7 +1271,11 @@ static NodeP atomize(const NodeP &n, Atoms &atoms, const Style &st) {
         c->a = atomize(n->a, atoms, st);
         if (n->kind != Node::Neg) c->b = atomize(n->b, atoms, st);
         if (!c->a || (n->kind != Node::Neg && !c->b)) return nullptr;
-        return c;
+        if (n->kind != Node::Pow && n->kind != Node::Div) return c;
+        if (toPoly(c, {})) return c;
+        // durch 0 teilen (auch 0^(-1)) geht nicht
+        if (auto z = toPoly(n->kind == Node::Div ? c->b : c->a, {}); z && z->terms.empty()) return nullptr;
+        break; // 10^(-19), (x)/(x+1): als Ganzes mitnehmen
     }
     default: break;
     }
@@ -1238,6 +1408,43 @@ static QString logText(const NodeP &n, const QString &fn, const Style &st) {
     return fn + "(" + nodeText(n, st) + ")";
 }
 
+// Bruch mit einer Summe im Nenner irgendwo in der Seite, z.B. 1+(x)/(x+1)
+static bool hasSumDenominator(const NodeP &n) {
+    if (!n) return false;
+    switch (n->kind) {
+    case Node::Div:
+        if (auto d = toPoly(n->b, {}); !d || d->terms.size() > 1) return true;
+        return hasSumDenominator(n->a);
+    case Node::Add: case Node::Sub: case Node::Mul: case Node::Neg:
+        return hasSumDenominator(n->a) || hasSumDenominator(n->b);
+    default: return false;
+    }
+}
+
+// Seite mal a. Brüche werden dabei gekürzt: (x+1)/(x-1) mal (x-1) -> x+1
+static Poly mulSide(const NodeP &n, const Poly &a, Atoms &atoms, const Style &st) {
+    auto poly = [&](const NodeP &x) {
+        auto p = toPoly(atomize(x, atoms, st), {});
+        if (!p) throw std::domain_error("Diese Gleichung kann ich nicht umformen");
+        return *p;
+    };
+    if (hasSumDenominator(n)) {
+        switch (n->kind) {
+        case Node::Add: return add(mulSide(n->a, a, atoms, st), mulSide(n->b, a, atoms, st));
+        case Node::Sub: return add(mulSide(n->a, a, atoms, st), neg(mulSide(n->b, a, atoms, st)));
+        case Node::Neg: return neg(mulSide(n->a, a, atoms, st));
+        case Node::Mul:
+            if (hasSumDenominator(n->b)) return mul(poly(n->a), mulSide(n->b, a, atoms, st));
+            return mul(mulSide(n->a, a, atoms, st), poly(n->b));
+        case Node::Div:
+            if (auto q = div(a, poly(n->b))) return mul(poly(n->a), *q);
+            break;
+        default: break;
+        }
+    }
+    return mul(poly(n), a);
+}
+
 std::optional<QString> transform(const QString &equationIn, const QString &opText, QString *error, QString *note) {
     auto fail = [&](const QString &m) -> std::optional<QString> {
         if (error) *error = m;
@@ -1259,6 +1466,8 @@ std::optional<QString> transform(const QString &equationIn, const QString &opTex
     for (const QString &side : sides)
         if (looksLikeText(side)) return fail("Da steht Text in der Gleichung – Kommentare mit # abtrennen");
     Style st = detectStyle(equation);
+    st.decimal = st.decimal || hasDecimal(opText);
+    st.division = st.division || hasDivision(opText);
     auto joinSides = [&](const QStringList &out, const QString &r) {
         return out.join(st.spaced ? " " + r + " " : r);
     };
@@ -1276,6 +1485,7 @@ std::optional<QString> transform(const QString &equationIn, const QString &opTex
                 QString perr;
                 NodeP sn = parse(side, &perr);
                 if (!sn) return fail("Gleichung: " + perr);
+                if (auto v = toDouble(sn, {}); v && *v <= 0) return fail("Logarithmus geht nur von positiven Zahlen");
                 QString t = logText(sn, fn, st);
                 NodeP ln = parse(t);
                 std::optional<Poly> p = ln ? toPoly(atomize(ln, atoms, st), {}) : std::nullopt;
@@ -1362,6 +1572,17 @@ std::optional<QString> transform(const QString &equationIn, const QString &opTex
         if (!an) return fail("Umformung: " + perr);
         a = toPoly(atomize(an, atoms, st), {});
         if (!a) return fail("Umformung lässt sich nicht exakt rechnen");
+        // danach stünde nur noch 0=0 bzw. 1=1 da
+        if (kind == '*' && a->terms.empty()) return fail("Mal 0 ist keine Umformung – die Gleichung geht verloren");
+        if (kind == '^' && a->terms.empty()) return fail("Hoch 0 ist keine Umformung – die Gleichung geht verloren");
+    }
+    if (ineq && kind == '^' && a->isConstant() && a->constantValue().isInteger()) {
+        const long long k = a->constantValue().n;
+        if (k < 0) return fail("Kehrwert bei Ungleichungen: das Zeichen hängt vom Vorzeichen der Seiten ab");
+        if (k % 2 == 0)
+            for (const QString &side : sides) // -3<2, aber 9>4
+                if (auto v = toDouble(parse(side), {}); v && *v < 0)
+                    return fail("Quadrieren geht bei Ungleichungen nur, wenn beide Seiten positiv sind");
     }
 
     // Ungleichung mal/durch eine negative Zahl: Zeichen umdrehen
@@ -1390,7 +1611,7 @@ std::optional<QString> transform(const QString &equationIn, const QString &opTex
             switch (kind.unicode()) {
             case '+': r = add(*p, *a); break;
             case '-': r = add(*p, neg(*a)); break;
-            case '*': r = mul(*p, *a); break;
+            case '*': r = mulSide(sn, *a, atoms, st); break;
             case '^': {
                 auto q = power(*p, *a);
                 if (!q) return fail("Nur ganzzahlige Hochzahlen");
@@ -1407,7 +1628,8 @@ std::optional<QString> transform(const QString &equationIn, const QString &opTex
                                  : rootIndex == 3 ? QString(CBRT)
                                  : rootIndex == 4 ? QString(QDRT)
                                  : QString(SQRT) + "[" + QString::number(rootIndex) + "]";
-                    bool simple = p->terms.size() == 1 && !inner.contains('/') && !inner.startsWith('-');
+                    // √9y wäre (√9)·y: nur eine einzelne Zahl oder Variable ohne Klammer
+                    bool simple = isPlainNumber(inner) ? !inner.startsWith('-') : inner.size() == 1 && !isAtom(inner[0]);
                     outSides << sign + (simple ? inner : "(" + inner + ")");
                     continue;
                 }
@@ -1473,6 +1695,11 @@ static std::optional<NumSide> numSide(const QString &side, const Defs &defs) {
     if (isPlainNumber(s.text)) {
         int dot = std::max(s.text.indexOf('.'), s.text.indexOf(','));
         if (dot >= 0) s.tol = 0.5 * std::pow(10.0, -(s.text.size() - dot - 1));
+    } else {
+        // 1.6022*10^(-19): gerundet auf die letzte Nachkommastelle; 5*10^3 gilt als genau
+        static const QRegularExpression re("^-?\\d+[.,](\\d+)\\s*[*\u00B7\u00D7]\\s*10\\^\\(?(-?\\d{1,3})\\)?$");
+        if (auto m = re.match(s.text); m.hasMatch())
+            s.tol = 0.5 * std::pow(10.0, m.captured(2).toInt() - m.captured(1).size());
     }
     return s;
 }
@@ -1495,11 +1722,21 @@ std::optional<QString> equationError(const QStringList &sides, const Defs &defs)
             same = a.r == b.r;
         } else {
             double scale = std::max({1.0, std::abs(a.v), std::abs(b.v)});
+            // zwei sehr kleine Zahlen: untereinander vergleichen (1.6*10^-19 ≠ 3.2*10^-19)
+            if (const double m = std::max(std::abs(a.v), std::abs(b.v)); m < 1e-3 && std::abs(a.v) > 0 && std::abs(b.v) > 0)
+                scale = m;
             double allowed = std::max(a.tol, b.tol) + 1e-9 * scale;
             if (!(a.exact && b.exact)) allowed = std::max(allowed, 2e-4 * scale); // gerundete Ergebnisse
             same = std::abs(a.v - b.v) <= allowed;
         }
-        if (!same) return show(a) + "  ≠  " + show(b);
+        // genau so gerundet, wie es hier vorgeschlagen wird (0 Nachkommastellen: √12=3)
+        auto rounded = [](const NumSide &x, const NumSide &r) {
+            if (x.v.imag() != 0) return false;
+            const QString want = x.exact && terminates(x.r.d) ? formatNumber(x.r, {}) : formatApprox(x.v.real(), {});
+            auto bare = [](QString t) { return t.replace(',', '.').remove(' ').remove('(').remove(')'); };
+            return bare(want) == bare(r.text);
+        };
+        if (!same && !rounded(a, b) && !rounded(b, a)) return show(a) + "  ≠  " + show(b);
     }
     return std::nullopt;
 }
@@ -1646,6 +1883,8 @@ std::vector<QString> corrections(const QString &left, const QString &right, cons
     } else {
         // das Ergebnis richtig: 3+1=5 -> 3+1=4
         QString val = L->exact ? formatNumber(L->r, st) : formatApprox(V, st);
+        auto bare = [](QString x) { x.remove(' '); x.remove('('); x.remove(')'); return x; };
+        if (bare(val) == bare(lt)) val = formatApprox(V, st); // 1/7=2 -> 1/7=0.1429, nicht 1/7=1/7
         push(lt, (rt.startsWith(' ') ? " " : "") + val);
         plus();
     }

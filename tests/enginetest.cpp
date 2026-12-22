@@ -311,6 +311,71 @@ int main() {
     fix("2*3", "7", "2*3.5=7  |  2*3=6  |  2*3+1=7");
     fix("9", "3", "9-6=3  |  3=3  |  9:3=3  |  √(9)=3");
 
+    // sehr kleine / sehr große Zahlen: nie 0, keine erfundenen Ziffern
+    ev("1/30000", "0.00003333");
+    ev("√2/10000", "0.0001414");
+    ev("1/1234567", "8.1*10^(-7)");
+    ev("1.6*10^(-19)*2", "3.2*10^(-19)");
+    ev("6.022*10^(23)*2", "1.2044*10^(24)");
+    ev("1000000^4", "10^(24)");
+    ev("10^(20)/3", "3.3333*10^(19)");
+    sim("x/30000=1", "0.00003333x=1");
+    tr("30000x=1", ":30000", "x=0.00003333");
+    sim("10^20+x", "10^(20)+x");
+    tr("1.6*10^(-19)*x=5", "*2", "3.2x*10^(-19)=10");
+    chk("1/30000=0.00003333", false);
+    chk("1/1234567=8.1*10^(-7)", false);
+    chk("1.6*10^(-19)=3.2*10^(-19)", true);
+    math::setDecimals(0);
+    chk("√12=3", false);
+    chk("11/7=2", false);
+    chk("√12=4", true);
+    math::setDecimals(4);
+    // Rundungsrauschen ist 0
+    ev("1/(√2*√2-2)", "<keins>");
+    ev("(1000+√2)-1000-√2", "0");
+    chk("0.0072^4-9=-9", false);        // 0.0072^4 hat 16 Stellen, vorgeschlagen wird -9
+    chk("5*10^3=5400", true);
+    chk("5.4*10^3=5400", false);
+    ev("sin(10^18)", "<keins>");
+    ev("tan(35307^2)-6.3", "-6.1416");
+    ev("arcsin(√2*√2/2)", "90");
+    // Kommazahlen: keine krummen Brüche
+    tr("1.21x=45.5", ":1.21", "x=37.6033");
+    tr("9.81t^2=20", ":9.81", "t^2=2.0387");
+    sim("1.23x/3.7=0", "0.3324x=0");
+    sim("1.03/x=2", "(1.03)/(x)=2");
+    sim("2.5x*1.5y", "3.75xy");
+    sim("0.5x=2", "0.5x=2");
+    sim("x/2=4.5", "(x)/(2)=4.5");
+    tr("0.3x=1", ":0.3", "x=(10)/(3)");
+    {
+        math::Defs d;
+        for (const char *l : {"h=2.54/1.21", "c=1/3"})
+            if (auto r = math::definition(l, d)) d[r->first] = r->second;
+        for (auto [in, want] : {std::pair{"h*3", "6.2975"}, std::pair{"c+c", "(2)/(3)"}}) {
+            auto r = math::evaluate(in, d, math::detectStyle(in));
+            bool ok = r && *r == want;
+            if (!ok) ++fails;
+            printf("%s eval  %s mit Variable -> %s\n", ok ? "ok  " : "FAIL", in, r ? r->toUtf8().constData() : "<keins>");
+        }
+    }
+    // Zahlen mit Leerzeichen
+    ev("10 000*2", "20000");
+    ev("1 234 567+1", "1234568");
+    ev("1 2+3", "<keins>");
+    ev("log2(8)", "3");
+    ev("log10(1000)", "3");
+    sim("(x+y)^20", "(x+y)^(20)");
+    // Umformen
+    tr("4x^2=9y", "√", "2x=√(9y)");
+    tr("(x+1)/(x-1)=3", "*(x-1)", "x+1=3x-3");
+    tr("1+1/(x+1)=5", "*(x+1)", "x+2=5x+5");
+    tr("x=-5", "log", "<Fehler: Logarithmus geht nur von positiven Zahlen>");
+    tr("x=2", "*0", "<Fehler: Mal 0 ist keine Umformung – die Gleichung geht verloren>");
+    tr("-3<x", "^2", "<Fehler: Quadrieren geht bei Ungleichungen nur, wenn beide Seiten positiv sind>");
+    fix("1/7", "2", "14/7=2  |  1/7=0.1429  |  1/7*14=2");
+
     printf("\n%d Fehler\n", fails);
     return fails ? 1 : 0;
 }
